@@ -1,0 +1,179 @@
+import { useEffect, useRef, useState } from 'react'
+import { api } from './api'
+import { VoiceAgent, type AgentStatus, type LogEntry } from './voiceAgent'
+
+const STATUS_LABEL: Record<AgentStatus, string> = {
+  idle: 'Not started',
+  connecting: 'Connecting…',
+  listening: 'Listening',
+  'user-speaking': 'Hearing you',
+  thinking: 'Thinking',
+  speaking: 'Speaking',
+  acting: 'Working in the CRM',
+}
+
+const TOOL_LABEL: Record<string, string> = {
+  open_opportunities: 'Open Opportunities board',
+  search_opportunities: 'Search opportunities',
+  open_opportunity: 'Open opportunity',
+  set_stage: 'Select stage',
+  save_record: 'Save record',
+  cancel_edit: 'Cancel edit',
+  read_screen: 'Read the screen',
+}
+
+export default function App() {
+  const [status, setStatus] = useState<AgentStatus>('idle')
+  const [log, setLog] = useState<LogEntry[]>([])
+  const [liveViewUrl, setLiveViewUrl] = useState<string | null>(null)
+  const [sessionId, setSessionId] = useState<string | null>(null)
+  const [muted, setMuted] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const agentRef = useRef<VoiceAgent | null>(null)
+  const logEndRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    // Block body: newer browsers return a Promise from scrollIntoView, and
+    // React treats any returned value as a cleanup function.
+    logEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [log])
+
+  useEffect(() => {
+    const onUnload = () => sessionId && api.endSession(sessionId)
+    window.addEventListener('pagehide', onUnload)
+    return () => window.removeEventListener('pagehide', onUnload)
+  }, [sessionId])
+
+  async function start() {
+    setError(null)
+    setLog([])
+    setStatus('connecting')
+    try {
+      const s = await api.startSession()
+      setSessionId(s.sessionId)
+      setLiveViewUrl(s.liveViewUrl)
+      const agent = new VoiceAgent(s.sessionId, {
+        onStatus: setStatus,
+        onLog: (e) => setLog((l) => [...l, e]),
+        onLogUpdate: (id, patch) =>
+          setLog((l) => l.map((e) => (e.id === id ? ({ ...e, ...patch } as LogEntry) : e))),
+      })
+      agentRef.current = agent
+      await agent.connect()
+    } catch (e) {
+      setError((e as Error).message)
+      stop()
+    }
+  }
+
+  function stop() {
+    agentRef.current?.close()
+    agentRef.current = null
+    if (sessionId) api.endSession(sessionId)
+    setSessionId(null)
+    setLiveViewUrl(null)
+    setStatus('idle')
+    setMuted(false)
+  }
+
+  function toggleMute() {
+    agentRef.current?.setMuted(!muted)
+    setMuted(!muted)
+  }
+
+  const running = status !== 'idle'
+
+  return (
+    <div className="app">
+      <aside className="panel">
+        <header>
+          <h1>CRM voice guide</h1>
+          <p className="sub">
+            Ask me to move a deal to another pipeline stage in EspoCRM. Interrupt or correct me any time.
+          </p>
+        </header>
+
+        <div className="controls">
+          {!running ? (
+            <button className="primary" onClick={start}>
+              Start talking
+            </button>
+          ) : (
+            <>
+              <button className="danger" onClick={stop}>
+                End session
+              </button>
+              <button onClick={toggleMute} disabled={status === 'connecting'}>
+                {muted ? 'Unmute mic' : 'Mute mic'}
+              </button>
+            </>
+          )}
+        </div>
+
+        <div className={`status status-${status}`}>
+          <span className="dot" />
+          {STATUS_LABEL[status]}
+        </div>
+
+        {error && <div className="error">{error}</div>}
+
+        {!running && (
+          <div className="hints">
+            <p>Try saying:</p>
+            <ul>
+              <li>“Move the 15 Tablets Purchase deal to Proposal.”</li>
+              <li>“Actually, make it Negotiation.”</li>
+              <li>“Wait, what does Qualification mean?”</li>
+            </ul>
+          </div>
+        )}
+
+        <div className="log">
+          {log.map((e) => (
+            <LogLine key={e.id} entry={e} />
+          ))}
+          <div ref={logEndRef} />
+        </div>
+      </aside>
+
+      <main className="stage">
+        {liveViewUrl ? (
+          <iframe
+            src={liveViewUrl}
+            title="CRM live view"
+            sandbox="allow-same-origin allow-scripts"
+            allow="clipboard-read; clipboard-write"
+          />
+        ) : (
+          <div className="placeholder">
+            {running
+              ? 'Running with a local browser window. Watch the Chrome window the server opened.'
+              : 'The CRM will appear here when you start.'}
+          </div>
+        )}
+      </main>
+    </div>
+  )
+}
+
+function LogLine({ entry }: { entry: LogEntry }) {
+  if (entry.kind === 'tool') {
+    const state = !entry.result ? 'pending' : entry.result.ok ? 'ok' : 'fail'
+    const detail =
+      (entry.args.stage as string) ?? (entry.args.query as string) ?? ''
+    return (
+      <div className={`line tool tool-${state}`}>
+        <span className="icon">{state === 'pending' ? '…' : state === 'ok' ? '✓' : '✕'}</span>
+        {TOOL_LABEL[entry.name] ?? entry.name}
+        {detail && <em> · {detail}</em>}
+        {entry.result && !entry.result.ok && <div className="tool-error">{entry.result.error}</div>}
+      </div>
+    )
+  }
+  return (
+    <div className={`line ${entry.kind}`}>
+      {entry.kind !== 'system' && <span className="who">{entry.kind === 'user' ? 'You' : 'Guide'}</span>}
+      {entry.text}
+    </div>
+  )
+}

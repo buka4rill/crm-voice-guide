@@ -1,0 +1,57 @@
+import {
+  BadGatewayException,
+  Controller,
+  InternalServerErrorException,
+  Post,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { AGENT_INSTRUCTIONS } from '../agent/instructions';
+import { TOOL_DEFINITIONS } from '../agent/tools';
+
+/**
+ * Mints a short-lived OpenAI Realtime client secret. The browser uses it to
+ * open a WebRTC call directly with OpenAI, so audio never routes through this
+ * server and the real API key never reaches the client.
+ */
+@Controller('realtime')
+export class RealtimeController {
+  constructor(private readonly config: ConfigService) {}
+
+  @Post('token')
+  async token() {
+    const apiKey = this.config.get<string>('OPENAI_API_KEY');
+    if (!apiKey) throw new InternalServerErrorException('OPENAI_API_KEY is not configured');
+    const model = this.config.get<string>('OPENAI_REALTIME_MODEL') ?? 'gpt-realtime';
+
+    const res = await fetch('https://api.openai.com/v1/realtime/client_secrets', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expires_after: { anchor: 'created_at', seconds: 600 },
+        session: {
+          type: 'realtime',
+          model,
+          instructions: AGENT_INSTRUCTIONS,
+          tools: TOOL_DEFINITIONS,
+          tool_choice: 'auto',
+          audio: {
+            input: {
+              transcription: { model: 'gpt-4o-mini-transcribe' },
+              noise_reduction: { type: 'near_field' },
+              // Semantic VAD waits for the user to finish their thought, and
+              // still cancels the agent's speech as soon as they barge in.
+              turn_detection: { type: 'semantic_vad', eagerness: 'medium', interrupt_response: true, create_response: true },
+            },
+            output: { voice: this.config.get<string>('OPENAI_VOICE') ?? 'marin' },
+          },
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      throw new BadGatewayException(`OpenAI rejected the session: ${await res.text()}`);
+    }
+    const data = (await res.json()) as { value: string; expires_at: number };
+    return { clientSecret: data.value, expiresAt: data.expires_at, model };
+  }
+}
