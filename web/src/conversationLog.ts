@@ -40,7 +40,7 @@ export class ConversationLog {
   close() {
     window.clearInterval(this.timer)
     if (!this.queue.length) return
-    const body = JSON.stringify({ events: this.queue.splice(0) })
+    const body = JSON.stringify({ events: this.queue.splice(0), sentAt: new Date().toISOString() })
     const sent = navigator.sendBeacon?.(this.url, new Blob([body], { type: 'application/json' }))
     if (!sent) void fetch(this.url, { method: 'POST', body, keepalive: true, headers: { 'Content-Type': 'application/json' } }).catch(() => undefined)
   }
@@ -57,7 +57,8 @@ export class ConversationLog {
       await fetch(this.url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ events }),
+        // sentAt lets the server correct for this computer's clock being off.
+        body: JSON.stringify({ events, sentAt: new Date().toISOString() }),
       })
     } catch {
       /* best-effort; drop on network failure rather than grow unbounded */

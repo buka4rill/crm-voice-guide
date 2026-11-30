@@ -1,0 +1,182 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>CRM Voice Guide — Technical Notes</title>
+<style>
+  @page { size: A4; margin: 18mm 17mm; }
+  body { font: 10.5pt/1.5 "Segoe UI", Arial, sans-serif; color: #1c2230; }
+  h1 { font-size: 20pt; margin: 0 0 2pt; }
+  .sub { color: #667085; margin: 0 0 14pt; }
+  h2 { font-size: 13pt; margin: 16pt 0 5pt; padding-bottom: 3pt; border-bottom: 1px solid #e3e6eb; }
+  h3 { font-size: 11pt; margin: 10pt 0 3pt; }
+  p, li { margin: 3pt 0; }
+  ul { padding-left: 16pt; margin: 3pt 0; }
+  code { font: 9pt Consolas, monospace; background: #f1f3f6; padding: 0 3px; border-radius: 3px; }
+  table { border-collapse: collapse; width: 100%; margin: 5pt 0; font-size: 9.5pt; }
+  th, td { border: 1px solid #e3e6eb; padding: 4pt 6pt; text-align: left; vertical-align: top; }
+  th { background: #f6f7f9; }
+  pre { font: 8.5pt/1.35 Consolas, monospace; background: #f6f7f9; border: 1px solid #e3e6eb; padding: 7pt; border-radius: 4px; white-space: pre; }
+  .avoid { break-inside: avoid; }
+</style></head><body>
+
+<h1>CRM Voice Guide: Technical Notes</h1>
+<p class="sub">A voice agent that guides a user through moving an opportunity to another pipeline stage in the EspoCRM public demo, operating the real UI while it talks.<br>
+Live demo: <b>https://crm-voice-guide.fly.dev</b></p>
+
+<h2>Stack</h2>
+<table>
+<tr><th style="width:24%">Part</th><th>Technology</th></tr>
+<tr><td>Frontend</td><td>Vite + React + TypeScript. Microphone, transcript, action log, embedded live view of the CRM browser.</td></tr>
+<tr><td>Backend</td><td>NestJS (TypeScript). Session lifecycle, tool execution, token minting, structured logging; also serves the built frontend.</td></tr>
+<tr><td>Voice + reasoning</td><td>OpenAI Realtime (<code>gpt-realtime</code>), speech-to-speech over WebRTC with function calling and semantic voice-activity detection. Transcripts via <code>gpt-4o-transcribe</code>.</td></tr>
+<tr><td>Browser automation</td><td>Playwright (<code>playwright-core</code>) over CDP, driving a cloud browser on Browserbase (region us-west-2), which also provides the embeddable live view.</td></tr>
+<tr><td>Hosting</td><td>Fly.io, one always-on machine in San Jose (close to the browsers), Docker image, a volume for logs.</td></tr>
+</table>
+
+<h2>Architecture</h2>
+<svg viewBox="0 0 720 330" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" class="avoid">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475467"/></marker>
+  </defs>
+  <style>
+    .box{stroke-width:1.5;rx:8} .t{font-size:13px;font-weight:600;fill:#1c2230} .s{font-size:10.5px;fill:#475467}
+    .ln{stroke:#475467;stroke-width:1.4;fill:none;marker-end:url(#a)} .lb{font-size:10px;fill:#344054}
+    .lbg{fill:#fff}
+  </style>
+
+  <!-- User -->
+  <rect x="10" y="20" width="150" height="70" rx="8" fill="#f2f4f7" stroke="#98a2b3" class="box"/>
+  <text x="85" y="48" text-anchor="middle" class="t">User</text>
+  <text x="85" y="66" text-anchor="middle" class="s">speaks, watches, interrupts</text>
+
+  <!-- Browser frontend -->
+  <rect x="10" y="130" width="200" height="120" rx="8" fill="#eef4ff" stroke="#6172f3" class="box"/>
+  <text x="110" y="155" text-anchor="middle" class="t">Web app (Vite + React)</text>
+  <text x="110" y="177" text-anchor="middle" class="s">mic + speaker (WebRTC)</text>
+  <text x="110" y="194" text-anchor="middle" class="s">tool-call loop on data channel</text>
+  <text x="110" y="211" text-anchor="middle" class="s">transcript + action log</text>
+  <text x="110" y="228" text-anchor="middle" class="s">live view &lt;iframe&gt;</text>
+
+  <!-- OpenAI -->
+  <rect x="260" y="20" width="200" height="80" rx="8" fill="#ecfdf3" stroke="#32d583" class="box"/>
+  <text x="360" y="48" text-anchor="middle" class="t">OpenAI Realtime</text>
+  <text x="360" y="67" text-anchor="middle" class="s">gpt-realtime: speech ⇄ speech,</text>
+  <text x="360" y="83" text-anchor="middle" class="s">function calling, barge-in (VAD)</text>
+
+  <!-- Server -->
+  <rect x="260" y="150" width="200" height="140" rx="8" fill="#fef6ee" stroke="#f38744" class="box"/>
+  <text x="360" y="174" text-anchor="middle" class="t">NestJS server (Fly.io)</text>
+  <text x="360" y="196" text-anchor="middle" class="s">token minting + guards</text>
+  <text x="360" y="213" text-anchor="middle" class="s">ToolRunner (queue per session)</text>
+  <text x="360" y="230" text-anchor="middle" class="s">EspoService: read DOM, click,</text>
+  <text x="360" y="246" text-anchor="middle" class="s">verify on screen</text>
+  <text x="360" y="266" text-anchor="middle" class="s">LogSink → JSON Lines (volume)</text>
+
+  <!-- Browserbase -->
+  <rect x="510" y="150" width="200" height="100" rx="8" fill="#fdf2fa" stroke="#ee46bc" class="box"/>
+  <text x="610" y="176" text-anchor="middle" class="t">Browserbase (us-west-2)</text>
+  <text x="610" y="198" text-anchor="middle" class="s">Chromium, one per visitor</text>
+  <text x="610" y="215" text-anchor="middle" class="s">EspoCRM demo UI</text>
+  <text x="610" y="232" text-anchor="middle" class="s">live view stream</text>
+
+  <!-- arrows -->
+  <path class="ln" d="M85 90 L85 128"/>
+  <rect x="91" y="100" width="54" height="14" class="lbg"/><text x="94" y="111" class="lb">voice</text>
+
+  <path class="ln" d="M200 130 L200 60 L258 60" style="marker-start:url(#a)"/>
+  <rect x="166" y="38" width="78" height="14" class="lbg"/><text x="169" y="49" class="lb">WebRTC audio</text>
+
+  <path class="ln" d="M212 195 L258 195"/>
+  <rect x="207" y="176" width="56" height="14" class="lbg"/><text x="210" y="187" class="lb">tool calls</text>
+  <path class="ln" d="M258 230 L212 230"/>
+  <rect x="208" y="234" width="50" height="14" class="lbg"/><text x="211" y="245" class="lb">results</text>
+  <path class="ln" d="M212 247 L258 262"/>
+  <text x="214" y="275" class="lb">events</text>
+
+  <path class="ln" d="M360 148 L360 102"/>
+  <rect x="366" y="118" width="88" height="14" class="lbg"/><text x="369" y="129" class="lb">ephemeral token</text>
+
+  <path class="ln" d="M462 200 L508 200"/>
+  <rect x="465" y="182" width="40" height="14" class="lbg"/><text x="468" y="193" class="lb">CDP</text>
+
+  <path class="ln" d="M610 252 L610 315 L110 315 L110 252"/>
+  <rect x="490" y="308" width="96" height="14" class="lbg"/><text x="494" y="319" class="lb">live view (video)</text>
+</svg>
+<ul>
+<li><b>Audio never passes through the server.</b> The server mints a short-lived OpenAI client secret (2-minute expiry, only for an active session); the browser opens the WebRTC call directly. The API key never reaches the client.</li>
+<li><b>Tool calls arrive on the WebRTC data channel.</b> The browser forwards each one to <code>POST /api/sessions/:id/tools/:name</code>, returns the result to the model, and asks it to continue.</li>
+<li><b>One isolated browser per visitor</b>, so concurrent reviewers never drive the same page. Tool calls are serialised per session.</li>
+</ul>
+
+<h2>How the agent reads and interacts with the interface</h2>
+<p>The agent never touches the CRM's API: everything happens through the visible UI, the same way a user would, so what the reviewer watches is what the agent does.</p>
+
+<h3>Tools exposed to the model</h3>
+<table>
+<tr><th style="width:27%">Tool</th><th>What it does in the UI</th></tr>
+<tr><td><code>open_opportunities</code></td><td>Opens the Opportunities Kanban board, clears any remembered search, returns the cards with their stage (read from the column each card sits in).</td></tr>
+<tr><td><code>search_opportunities</code></td><td>Types into the board's search box (with Espo's <code>%</code> wildcard for "contains"). For names with numbers it searches by the words and matches ignoring punctuation, so "Bulk Order 1235" finds "#1235" but a misheard "1253" returns candidates with a note telling the agent to confirm.</td></tr>
+<tr><td><code>open_opportunity</code></td><td>Clicks the deal's card (or navigates to it). Accepts a name instead of an id and resolves it by searching.</td></tr>
+<tr><td><code>set_stage</code></td><td>Clicks Edit, opens the Stage dropdown, clicks the option. <b>Does not save.</b></td></tr>
+<tr><td><code>save_record</code></td><td>Clicks Save, then verifies the saved record shows the chosen stage.</td></tr>
+<tr><td><code>cancel_edit</code></td><td>Discards the edit form.</td></tr>
+<tr><td><code>read_screen</code></td><td>Reports the current view, the record's name/stage/account, unsaved changes, and any dialog on screen.</td></tr>
+<tr><td><code>set_language</code>, <code>end_session</code></td><td>Handled in the browser: record the conversation language; hang up after the goodbye.</td></tr>
+</table>
+
+<h3>Reading the screen</h3>
+<ul>
+<li>State comes from the <b>DOM, not the URL</b>. One in-page call collects the view, edit mode, record name (tab title), stage, account, amount, and any visible dialog. (Lesson learned: when Espo asks "leave the form?", the URL has already changed while the form is still on screen.)</li>
+<li>Unsaved changes are detected by comparing the form's stage with the stage recorded when Edit was clicked.</li>
+</ul>
+
+<h3>Acting on the screen</h3>
+<ul>
+<li>Each click is one in-page call that waits for the element, scrolls it into view, <b>outlines it in purple</b> so the viewer can follow, and returns its position; a short pause; then a real mouse click there. This replaced Playwright's <code>locator.click()</code>, whose actionability checks cost ~10 network round trips (~5 s) per click with a remote browser.</li>
+<li>Waits target specific elements or the CRM's own list request, never "network idle" (Espo polls constantly).</li>
+</ul>
+
+<h3>Never reporting success too early</h3>
+<ul>
+<li>Every tool verifies its result on screen; failures return <code>ok:false</code> with a reason the agent reads out.</li>
+<li>Saving is gated: <code>set_stage</code> only selects, and the agent must hear an unambiguous "yes" before <code>save_record</code>. Unclear replies get "Sorry, should I save it?".</li>
+<li>Leaving a form with unsaved changes is refused so the agent asks "save or discard?"; Espo's "leave the form?" dialog is dismissed rather than letting the agent get stuck behind it.</li>
+</ul>
+
+<h2>Conversation design</h2>
+<ul>
+<li><b>Interruptions:</b> semantic VAD with <code>interrupt_response</code>: speaking over the agent stops it immediately; corrections ("actually, Negotiation", "the other deal") are handled by re-running <code>set_stage</code> or cancelling the edit first.</li>
+<li><b>No dead air:</b> if the model starts a CRM action without speaking, the browser requests a short out-of-band spoken update ("Changing the stage now...") that doesn't enter the conversation history.</li>
+<li><b>Languages:</b> English by default; offers English, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Swedish. The current language is tracked so progress updates and goodbyes match.</li>
+<li><b>Misheard names/numbers:</b> the agent confirms instead of guessing; "pick one for me" makes it choose.</li>
+</ul>
+
+<h2>Performance (live, Fly.io sjc + Browserbase us-west-2)</h2>
+<table>
+<tr><th>Action</th><th>Time</th><th>Action</th><th>Time</th></tr>
+<tr><td>Start session</td><td>~6.5 s</td><td>Change stage</td><td>1.8–2.0 s</td></tr>
+<tr><td>Search</td><td>~1.4 s</td><td>Save (verified)</td><td>~0.9 s</td></tr>
+<tr><td>Open deal</td><td>~1.8 s</td><td>Open board</td><td>~1.0 s</td></tr>
+</table>
+<p>Voice reply latency (user stops talking to agent audio): typically 0.3–0.6 s.</p>
+
+<div class="avoid">
+<h2>Observability</h2>
+<ul>
+<li>Structured JSON Lines logs behind a <code>LogSink</code> interface (file + stdout today; Axiom/Kafka/Elasticsearch would be one more class).</li>
+<li>Per-conversation timeline: the browser reports transcripts, barge-ins, latency and token usage; server tool calls (args, result, duration) land in the same file. Secrets are redacted.</li>
+<li>Most fixes in this project came from reading these timelines: silent action chains, a stuck dialog, misheard numbers.</li>
+</ul>
+
+<h2>Public-demo safeguards</h2>
+<ul>
+<li>Rate limit per IP, max 3 concurrent sessions, sessions capped at 12–15 minutes, max 3 voice tokens per session.</li>
+</ul>
+
+<h2>Known limitations</h2>
+<ul>
+<li>The EspoCRM demo is shared: others can change the same deals, so the agent re-reads records rather than trusting earlier results.</li>
+<li>One workflow (stage changes); only the Stage field is edited.</li>
+<li>Selectors target EspoCRM's current UI; a major UI update would need them adjusted.</li>
+<li>Session state lives in one process's memory; scaling out would need shared session storage and sticky routing.</li>
+</ul>
+</div>
+</body></html>

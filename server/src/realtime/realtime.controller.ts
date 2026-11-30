@@ -10,6 +10,17 @@ import { ConfigService } from '@nestjs/config';
 import { BrowserService } from '../browser/browser.service';
 
 const MAX_TOKENS_PER_SESSION = 3;
+
+/** Speech-to-text for the on-screen transcript and logs. */
+const TRANSCRIPTION = {
+  model: 'gpt-4o-transcribe',
+  // Vocabulary hint: deal names and stage names are what gets misheard most.
+  prompt:
+    'A user talks to a voice assistant about sales opportunities in a CRM, e.g. "Bulk Order #519", ' +
+    '"Speaker Bulk Order #1235", "15 Tablets Purchase". Pipeline stages: Prospecting, Qualification, ' +
+    'Proposal, Negotiation, Closed Won, Closed Lost. The user may speak English, German, French, ' +
+    'Spanish, Italian, Portuguese, Dutch, Polish or Swedish.',
+};
 import { AGENT_INSTRUCTIONS } from '../agent/instructions';
 import { TOOL_DEFINITIONS } from '../agent/tools';
 import { LoggingService } from '../logging/logging.service';
@@ -59,7 +70,9 @@ export class RealtimeController {
           tool_choice: 'auto',
           audio: {
             input: {
-              transcription: { model: 'gpt-4o-mini-transcribe' },
+              // Transcripts are only for display and logs (the model hears
+              // the audio itself), but reviewers see them on screen.
+              transcription: TRANSCRIPTION,
               noise_reduction: { type: 'near_field' },
               // Semantic VAD waits for the user to finish their thought, and
               // still cancels the agent's speech as soon as they barge in.
@@ -78,6 +91,8 @@ export class RealtimeController {
     }
     const data = (await res.json()) as { value: string; expires_at: number };
     this.logs.server('info', 'realtime.token_issued', { model });
-    return { clientSecret: data.value, expiresAt: data.expires_at, model };
+    // The browser re-sends the transcription settings with a language hint
+    // when the agent switches language (session.update needs the full object).
+    return { clientSecret: data.value, expiresAt: data.expires_at, model, transcription: TRANSCRIPTION };
   }
 }

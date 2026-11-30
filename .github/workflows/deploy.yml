@@ -1,0 +1,45 @@
+name: CI / Deploy
+
+# Every push to main is type-checked, built, and deployed to Fly.io.
+# Pull requests only get the checks.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Never run two deploys at once; a newer push replaces a queued one.
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            web/package-lock.json
+      - run: npm --prefix server ci && npm --prefix web ci
+      - name: Build web (tsc + vite)
+        run: npm --prefix web run build
+      - name: Build server (nest)
+        run: npm --prefix server run build
+
+  deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      # Builds the Dockerfile on Fly's remote builder and rolls the machine.
+      - run: flyctl deploy --remote-only -a crm-voice-guide
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

@@ -36,7 +36,9 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId }),
-    }).then((r) => json<{ clientSecret: string; model: string }>(r)),
+    }).then((r) =>
+      json<{ clientSecret: string; model: string; transcription: Record<string, unknown> }>(r),
+    ),
 
   runTool: (id: string, name: string, args: Record<string, unknown>) =>
     fetch(`/api/sessions/${id}/tools/${name}`, {

@@ -27,6 +27,12 @@ const PROGRESS_PHRASES: Record<string, string> = {
   read_screen: 'checking the screen',
 }
 
+/** set_language values -> ISO-639-1 codes for the transcription hint. */
+const LANGUAGE_CODES: Record<string, string> = {
+  English: 'en', German: 'de', French: 'fr', Spanish: 'es', Italian: 'it',
+  Portuguese: 'pt', Dutch: 'nl', Polish: 'pl', Swedish: 'sv',
+}
+
 interface FunctionCallItem {
   type: 'function_call'
   status?: string
@@ -67,7 +73,8 @@ export class VoiceAgent {
     const started = performance.now()
     this.log.info('client.start', { userAgent: navigator.userAgent })
     try {
-      const { clientSecret, model } = await api.realtimeToken(this.sessionId)
+      const { clientSecret, model, transcription } = await api.realtimeToken(this.sessionId)
+      this.transcription = transcription
 
       this.pc = new RTCPeerConnection()
       this.pc.ontrack = (e) => (this.audioEl.srcObject = e.streams[0])
@@ -115,6 +122,21 @@ export class VoiceAgent {
   private toolsRunning = 0
   /** Language the agent is speaking, reported by the set_language tool. */
   private language = 'English'
+  /** Transcription settings from the server, re-sent with a language hint. */
+  private transcription: Record<string, unknown> = {}
+
+  /**
+   * Tells speech-to-text which language to expect, so the on-screen and logged
+   * transcripts stop drifting into other languages ("Ja" came out as Korean).
+   */
+  private hintTranscriptionLanguage(language: string) {
+    const code = LANGUAGE_CODES[language]
+    if (!code || !this.transcription.model) return
+    this.send({
+      type: 'session.update',
+      session: { type: 'realtime', audio: { input: { transcription: { ...this.transcription, language: code } } } },
+    })
+  }
   /** event_id of a progress request that hasn't started a response yet. */
   private progressPending: string | null = null
 
@@ -324,6 +346,7 @@ export class VoiceAgent {
         if (language) {
           this.log.info('agent.language', { from: this.language, to: language })
           this.language = language
+          this.hintTranscriptionLanguage(language)
         }
         result = { ok: true, language: this.language }
       } else {
@@ -370,6 +393,10 @@ export class VoiceAgent {
         // Out-of-band responses don't see the conversation, which is why the
         // language is passed explicitly (set via the set_language tool).
         conversation: 'none',
+        // No conversation context: the instruction says everything needed
+        // (including the language), and sending the whole history made each
+        // few-word update cost ~2,000 input tokens.
+        input: [],
         metadata: { purpose },
         output_modalities: ['audio'],
         tool_choice: 'none',

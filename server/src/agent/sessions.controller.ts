@@ -110,12 +110,27 @@ export class SessionsController {
    */
   @Post(':id/events')
   @HttpCode(204)
-  events(@Param('id') id: string, @Body() body: { events?: ClientEvent[] }) {
+  events(
+    @Param('id') id: string,
+    @Body() body: { events?: ClientEvent[]; sentAt?: string },
+  ) {
     if (!SESSION_ID.test(id)) throw new BadRequestException('Invalid session id');
     const events = Array.isArray(body?.events) ? body.events.slice(0, MAX_EVENTS_PER_BATCH) : [];
+    // The visitor's computer clock can be seconds off. Shift its timestamps
+    // onto server time so one conversation file reads in true order.
+    // (Includes the batch's network delay, ~0.1 s, which is fine for logs.)
+    const sentAt = Date.parse(body?.sentAt ?? '');
+    const skewMs = Number.isFinite(sentAt) ? Date.now() - sentAt : 0;
+    const usableSkew = Math.abs(skewMs) < 24 * 3600_000;
     for (const e of events) {
       if (!e || typeof e.event !== 'string') continue;
-      const { level, event, ...data } = e;
+      const { level, event, ts, ...rest } = e;
+      const clientMs = Date.parse(ts ?? '');
+      const data: Record<string, unknown> = { ...rest };
+      if (Number.isFinite(clientMs)) {
+        data.ts = new Date(clientMs + (usableSkew ? skewMs : 0)).toISOString();
+        data.clientTs = ts;
+      }
       const safeLevel: LogLevel = ['debug', 'info', 'warn', 'error'].includes(level as string)
         ? (level as LogLevel)
         : 'info';
