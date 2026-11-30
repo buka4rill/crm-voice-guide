@@ -3,4 +3,4 @@ dist/
 .env
 *.log
 .vscode/
-logs/
+/logs/

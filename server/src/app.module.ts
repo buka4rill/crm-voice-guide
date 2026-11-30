@@ -9,6 +9,8 @@ import { SessionsController } from './agent/sessions.controller';
 import { RealtimeController } from './realtime/realtime.controller';
 import { LoggingModule } from './logging/logging.module';
 import { HealthController } from './health.controller';
+import { LogsController } from './logs/logs.controller';
+import { LogsService } from './logs/logs.service';
 
 @Module({
   imports: [
@@ -20,7 +22,7 @@ import { HealthController } from './health.controller';
       exclude: ['/api/{*path}'],
     }),
   ],
-  controllers: [SessionsController, RealtimeController, HealthController],
-  providers: [BrowserService, EspoService, ToolRunnerService],
+  controllers: [SessionsController, RealtimeController, HealthController, LogsController],
+  providers: [BrowserService, EspoService, ToolRunnerService, LogsService],
 })
 export class AppModule {}
