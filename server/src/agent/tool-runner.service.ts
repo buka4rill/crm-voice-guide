@@ -9,6 +9,24 @@ import {
 } from '../crm/espo.service';
 import { ServerToolName as ToolName, TOOL_NAMES } from './tools';
 
+/**
+ * "Speaker Bulk Order 1253" -> "Speaker Bulk Order": drops numbers and
+ * punctuation-only tokens. Returns '' if nothing useful is left.
+ */
+export function broaderQuery(query: string): string {
+  return query
+    .split(/\s+/)
+    .filter((w) => /[a-z]/i.test(w) && !/\d/.test(w))
+    .map((w) => w.replace(/[^\p{L}\p{N}&+'-]/gu, ''))
+    .filter((w) => w.length > 1)
+    .join(' ');
+}
+
+/** Lowercase letters and digits only: "Speaker Bulk Order #1235" -> "speakerbulkorder1235". */
+function normalize(s: string): string {
+  return s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+}
+
 export type ToolResult =
   { ok: true; [k: string]: unknown } | { ok: false; error: string };
 
@@ -80,8 +98,31 @@ export class ToolRunnerService {
         case 'search_opportunities': {
           const query = String(args.query ?? '').trim();
           if (!query) return { ok: false, error: 'query is required' };
-          const matches = await this.espo.searchOpportunities(page, query);
-          result = { query, matches, count: matches.length };
+          // Spoken names lose punctuation ("Bulk Order 1235" vs the real
+          // "Bulk Order #1235") and numbers get misheard. For queries with
+          // numbers, search once by the words only, then match the full query
+          // ignoring punctuation, so "1235" matches "#1235" but "1253" doesn't.
+          const broader = broaderQuery(query);
+          if (/\d/.test(query) && broader && broader !== query) {
+            const candidates = await this.espo.searchOpportunities(page, broader);
+            const exact = candidates.filter((m) => normalize(m.name).includes(normalize(query)));
+            result =
+              exact.length > 0
+                ? { query, matches: exact, count: exact.length, exactMatch: true }
+                : {
+                    query,
+                    matches: candidates,
+                    count: candidates.length,
+                    exactMatch: false,
+                    note:
+                      candidates.length > 0
+                        ? `Nothing matched "${query}" exactly; these match "${broader}". Ask the user which one they meant before opening it.`
+                        : `Nothing matched "${query}" or "${broader}".`,
+                  };
+          } else {
+            const matches = await this.espo.searchOpportunities(page, query);
+            result = { query, matches, count: matches.length };
+          }
           break;
         }
         case 'open_opportunity':

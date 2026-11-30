@@ -76,12 +76,29 @@ export const TOOL_DEFINITIONS = [
       'End the voice session (hang up) after saying goodbye. Use when the user says they are done, e.g. "end session", "that\'s all", "goodbye".',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
+  {
+    type: 'function',
+    name: 'set_language',
+    description:
+      'Record the language you are now speaking with the user. Call it whenever you switch languages (after the user confirms), so short status updates are spoken in the same language.',
+    parameters: {
+      type: 'object',
+      properties: {
+        language: {
+          type: 'string',
+          enum: ['English', 'German', 'French', 'Spanish', 'Italian', 'Portuguese', 'Dutch', 'Polish', 'Swedish'],
+        },
+      },
+      required: ['language'],
+      additionalProperties: false,
+    },
+  },
 ] as const;
 
 export type ToolName = (typeof TOOL_DEFINITIONS)[number]['name'];
 
 /** Tools handled in the browser; they never reach the server. */
-export const CLIENT_TOOL_NAMES = ['end_session'] as const;
+export const CLIENT_TOOL_NAMES = ['end_session', 'set_language'] as const;
 export type ServerToolName = Exclude<ToolName, (typeof CLIENT_TOOL_NAMES)[number]>;
 export const TOOL_NAMES = TOOL_DEFINITIONS.map((t) => t.name).filter(
   (n) => !(CLIENT_TOOL_NAMES as readonly string[]).includes(n),

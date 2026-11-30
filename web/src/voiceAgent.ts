@@ -16,6 +16,17 @@ interface Callbacks {
   onEnded: () => void
 }
 
+/** What the agent is doing during each tool, for spoken progress updates. */
+const PROGRESS_PHRASES: Record<string, string> = {
+  open_opportunities: 'opening the Opportunities board',
+  search_opportunities: 'searching for the deal',
+  open_opportunity: 'opening the deal',
+  set_stage: 'changing the stage',
+  save_record: 'saving the change',
+  cancel_edit: 'discarding the unsaved edit',
+  read_screen: 'checking the screen',
+}
+
 interface FunctionCallItem {
   type: 'function_call'
   status?: string
@@ -101,6 +112,21 @@ export class VoiceAgent {
 
   private endRequested = false
   private endTimer?: number
+  private toolsRunning = 0
+  /** Language the agent is speaking, reported by the set_language tool. */
+  private language = 'English'
+  /** event_id of a progress request that hasn't started a response yet. */
+  private progressPending: string | null = null
+
+  private abandonProgress(eventId: string, reason: string) {
+    if (this.progressPending !== eventId) return
+    this.progressPending = null
+    this.responseActive = false
+    this.log.warn('agent.progress_failed', { reason })
+    if (this.pendingResponse) this.requestResponse()
+  }
+  /** Out-of-band response id -> purpose ("progress" | "goodbye"), to label transcripts. */
+  private outOfBandPurpose = new Map<string, string>()
 
   private finishEnd() {
     if (this.closed) return
@@ -155,6 +181,10 @@ export class VoiceAgent {
         break
       case 'response.created':
         this.responseActive = true
+        if (ev.response?.metadata?.purpose) {
+          this.progressPending = null
+          this.outOfBandPurpose.set(ev.response.id, ev.response.metadata.purpose)
+        }
         break
       case 'output_audio_buffer.started':
         // Time from the user finishing (or a tool result) to hearing the agent.
@@ -173,12 +203,16 @@ export class VoiceAgent {
           this.finishEnd()
           break
         }
-        if (!this.responseActive) this.cb.onStatus('listening')
+        if (!this.responseActive) this.cb.onStatus(this.toolsRunning > 0 ? 'acting' : 'listening')
         break
       case 'response.output_audio_transcript.done':
       case 'response.audio_transcript.done':
         if (ev.transcript?.trim()) {
-          this.log.info('agent.transcript', { text: ev.transcript.trim(), itemId: ev.item_id })
+          const purpose = this.outOfBandPurpose.get(ev.response_id)
+          this.log.info(purpose ? `agent.${purpose}` : 'agent.transcript', {
+            text: ev.transcript.trim(),
+            itemId: ev.item_id,
+          })
           this.cb.onLog({ kind: 'agent', text: ev.transcript.trim(), id: ev.item_id })
         }
         break
@@ -191,6 +225,7 @@ export class VoiceAgent {
         }
         this.log.info('response.done', {
           responseId: r.id,
+          purpose: r.metadata?.purpose ?? 'turn',
           status: r.status,
           toolCalls,
           // Token usage per response, useful for tracking cost.
@@ -200,6 +235,11 @@ export class VoiceAgent {
         break
       }
       case 'error':
+        if (this.progressPending && ev.error?.event_id === this.progressPending) {
+          this.log.warn('realtime.error', { error: ev.error, during: 'progress' })
+          this.abandonProgress(this.progressPending, 'rejected')
+          break
+        }
         // "no active response" after a barge-in cancel is expected noise.
         if (!/active response/i.test(ev.error?.message ?? '')) {
           this.log.error('realtime.error', { error: ev.error })
@@ -215,26 +255,58 @@ export class VoiceAgent {
       (i: FunctionCallItem) => i.type === 'function_call' && i.status !== 'incomplete',
     )
 
+    const spoke = (response?.output ?? []).some((i: { type: string }) => i.type === 'message')
+
     // end_session is handled here, not on the server: let the goodbye finish
-    // playing, then hang up.
+    // playing, then hang up. If the model skipped the goodbye, ask for one.
     if (allCalls.some((c) => c.name === 'end_session')) {
-      this.log.info('agent.end_session')
+      this.log.info('agent.end_session', { spokeGoodbye: spoke })
       this.endRequested = true
       this.cb.onStatus('speaking')
-      // If no audio is playing (or the stop event never arrives), end anyway.
-      this.endTimer = window.setTimeout(() => this.finishEnd(), 4000)
+      if (!spoke) {
+        this.speakOutOfBand(
+          'goodbye',
+          `Say ONLY a short, friendly one-sentence goodbye to the user. Speak ${this.language}.`,
+        )
+      }
+      // If no audio plays (or the stop event never arrives), end anyway.
+      this.endTimer = window.setTimeout(() => this.finishEnd(), spoke ? 4000 : 7000)
       return
     }
     const calls = allCalls
 
     if (calls.length === 0) {
       if (this.pendingResponse) this.requestResponse()
+      else if (this.toolsRunning > 0) this.cb.onStatus('acting')
       else this.cb.onStatus('listening')
       return
     }
 
+    // The model sometimes chains a second action without saying anything,
+    // leaving several seconds of silence. If this response had no speech,
+    // ask for a short spoken progress update while the action runs.
+    const doing = PROGRESS_PHRASES[calls[0].name]
+    if (!spoke && doing) {
+      this.speakOutOfBand(
+        'progress',
+        `Say ONLY a very short progress update (at most 6 words) telling the user you're ${doing}. ` +
+          `Speak ${this.language}. No questions, no other words.`,
+        calls[0].name,
+      )
+    }
+
     // Run calls in order; the browser can only do one thing at a time anyway.
     this.cb.onStatus('acting')
+    this.toolsRunning++
+    try {
+      await this.runCalls(calls)
+    } finally {
+      this.toolsRunning--
+    }
+    this.requestResponse()
+  }
+
+  private async runCalls(calls: FunctionCallItem[]) {
     for (const call of calls) {
       if (this.closed) return
       let args: Record<string, unknown> = {}
@@ -244,13 +316,23 @@ export class VoiceAgent {
         /* model sent malformed JSON; tool will reject */
       }
       const logId = call.call_id
-      this.cb.onLog({ kind: 'tool', name: call.name, args, id: logId })
       const started = performance.now()
       let result: ToolResult
-      try {
-        result = await api.runTool(this.sessionId, call.name, args)
-      } catch (e) {
-        result = { ok: false, error: (e as Error).message }
+      if (call.name === 'set_language') {
+        // Client-only: remember the language for out-of-band updates.
+        const language = String(args.language ?? '')
+        if (language) {
+          this.log.info('agent.language', { from: this.language, to: language })
+          this.language = language
+        }
+        result = { ok: true, language: this.language }
+      } else {
+        this.cb.onLog({ kind: 'tool', name: call.name, args, id: logId })
+        try {
+          result = await api.runTool(this.sessionId, call.name, args)
+        } catch (e) {
+          result = { ok: false, error: (e as Error).message }
+        }
       }
       // Round-trip as the user experiences it (server also logs its own timing).
       this.log[result.ok ? 'info' : 'warn']('tool.roundtrip', {
@@ -266,7 +348,34 @@ export class VoiceAgent {
         item: { type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) },
       })
     }
-    this.requestResponse()
+  }
+
+  /**
+   * Out-of-band response: spoken audio that is NOT added to the conversation,
+   * so it can't confuse the model's own turn-taking. Marked active right away
+   * so a tool finishing first queues its follow-up instead of colliding.
+   */
+  private speakOutOfBand(purpose: 'progress' | 'goodbye', instructions: string, tool?: string) {
+    if (this.closed) return
+    this.responseActive = true
+    this.log.info(`agent.${purpose}_requested`, { tool, language: this.language })
+    const eventId = `${purpose}_${Date.now()}`
+    this.progressPending = eventId
+    // If the response never starts (rejected, dropped), don't block the agent.
+    window.setTimeout(() => this.abandonProgress(eventId, 'timeout'), 3000)
+    this.send({
+      event_id: eventId,
+      type: 'response.create',
+      response: {
+        // Out-of-band responses don't see the conversation, which is why the
+        // language is passed explicitly (set via the set_language tool).
+        conversation: 'none',
+        metadata: { purpose },
+        output_modalities: ['audio'],
+        tool_choice: 'none',
+        instructions,
+      },
+    })
   }
 
   /**

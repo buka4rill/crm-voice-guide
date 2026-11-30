@@ -70,6 +70,12 @@ export class EspoService {
   async ensureLoggedIn(page: Page): Promise<void> {
     if (!page.url().startsWith(this.baseUrl)) {
       await page.goto(this.baseUrl, { waitUntil: 'domcontentloaded' });
+    } else {
+      // Fast path (one round trip): already logged in and the app is up.
+      const loggedIn = await page
+        .evaluate(() => document.body?.classList.contains('has-navbar') && !document.querySelector('#btn-login'))
+        .catch(() => false);
+      if (loggedIn) return;
     }
     const loginBtn = page.locator('#btn-login');
     // Espo adds this class to <body> once the logged-in app shell renders.
@@ -100,26 +106,29 @@ export class EspoService {
     const alreadyThere =
       new URL(page.url()).hash.startsWith('#Opportunity') &&
       !/#Opportunity\/(view|edit)/.test(page.url());
-    if (!alreadyThere) {
-      // Espo may render the board from its cache without a new request, so
-      // wait for the board on screen rather than for a network response.
-      await this.goHash(page, '#Opportunity');
-      await page
-        .locator('input[data-name="textFilter"]')
-        .waitFor({ state: 'visible', timeout: 15_000 });
-    }
+    if (!alreadyThere) await this.goHash(page, '#Opportunity');
+
+    // One round trip: wait (in the page) for the search box, return its value.
+    // Espo may render the board from cache without a request, so we wait on
+    // the DOM rather than the network.
+    const remembered = await page.evaluate(async () => {
+      const deadline = Date.now() + 15_000;
+      for (;;) {
+        const box = document.querySelector<HTMLInputElement>('input[data-name="textFilter"]');
+        if (box && box.getBoundingClientRect().width > 0) return box.value;
+        if (Date.now() > deadline) return null;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    });
+    if (remembered === null) throw new CrmActionError('The Opportunities board did not load.');
+
     // Espo remembers the last search, so clear it to show the whole board.
-    const box = page.locator('input[data-name="textFilter"]');
-    if (await box.inputValue().catch(() => '')) {
+    if (remembered) {
+      const box = page.locator('input[data-name="textFilter"]');
       await box.fill('');
       await this.afterListLoad(page, () => box.press('Enter'));
     }
-    await this.waitForList(page);
-    await page
-      .locator('.group-column-list a.link, table.table tr[data-id] a.link')
-      .first()
-      .waitFor({ timeout: 15_000 });
-    return this.readVisibleOpportunities(page);
+    return this.readVisibleOpportunities(page, true);
   }
 
   async searchOpportunities(
@@ -214,6 +223,15 @@ export class EspoService {
   async startEdit(page: Page): Promise<ScreenState> {
     const state = await this.readScreen(page);
     if (state.view === 'opportunity-edit') return state;
+    await this.clickEdit(page, state);
+    await page
+      .locator('.field[data-name="stage"] .selectize-input')
+      .waitFor({ timeout: 10_000 });
+    return this.readScreen(page);
+  }
+
+  /** Remembers the current stage (for unsaved-change detection) and clicks Edit. */
+  private async clickEdit(page: Page, state: ScreenState) {
     if (state.view !== 'opportunity-detail') {
       throw new CrmActionError('Open an opportunity before editing it.');
     }
@@ -221,42 +239,33 @@ export class EspoService {
       id: state.opportunity!.id,
       stage: state.opportunity!.stage,
     });
-    await this.click(
-      page,
-      '.detail-button-container button[data-action="edit"]',
-    );
-    await page
-      .locator('.field[data-name="stage"] .selectize-input')
-      .waitFor({ timeout: 10_000 });
-    return this.readScreen(page);
+    await this.click(page, '.detail-button-container button[data-action="edit"]');
   }
 
   /** Picks a stage in the edit form. Does NOT save. */
   async setStage(page: Page, stage: Stage): Promise<ScreenState> {
-    let state = await this.readScreen(page);
-    if (state.view === 'opportunity-detail') state = await this.startEdit(page);
-    if (state.view !== 'opportunity-edit') {
-      throw new CrmActionError(
-        'Open an opportunity before changing its stage.',
-      );
+    const state = await this.readScreen(page);
+    if (state.view === 'opportunity-detail') {
+      await this.clickEdit(page, state);
+    } else if (state.view !== 'opportunity-edit') {
+      throw new CrmActionError('Open an opportunity before changing its stage.');
     }
+    // click() waits for each element, so the edit form and the dropdown
+    // option are both awaited as part of the click.
     await this.click(page, '.field[data-name="stage"] .selectize-input');
-    // click() waits for the option to become visible once the dropdown opens.
     await this.click(
       page,
       `.field[data-name="stage"] .selectize-dropdown-content .option[data-value="${stage}"]`,
       5_000,
     );
 
-    const selected = await page
-      .locator('.field[data-name="stage"] .selectize-input .item')
-      .getAttribute('data-value');
-    if (selected !== stage) {
+    const after = await this.readScreen(page);
+    if (after.opportunity?.stage !== stage) {
       throw new CrmActionError(
-        `Tried to select "${stage}" but the form shows "${selected}".`,
+        `Tried to select "${stage}" but the form shows "${after.opportunity?.stage}".`,
       );
     }
-    return this.readScreen(page);
+    return after;
   }
 
   /** Clicks Save and confirms the saved detail view shows the expected stage. */
@@ -320,50 +329,49 @@ export class EspoService {
 
   // ---------- reading ----------
 
+  /**
+   * Reads the current view in ONE in-page call. With a remote browser each
+   * round trip costs ~100-200 ms, and this runs several times per tool.
+   */
   async readScreen(page: Page): Promise<ScreenState> {
     const url = page.url();
-    if (
-      await page
-        .locator('#btn-login')
-        .isVisible()
-        .catch(() => false)
-    ) {
-      return { view: 'login', url };
-    }
     const hash = new URL(url).hash;
     const m = hash.match(/^#Opportunity\/(view|edit)\/([A-Za-z0-9]+)/);
+
+    const dom = await page.evaluate(() => {
+      const visible = (sel: string) => {
+        const el = document.querySelector<HTMLElement>(sel);
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      };
+      const text = (sel: string) =>
+        (document.querySelector(sel) as HTMLElement | null)?.innerText.trim() || null;
+      const editing = visible('.detail-button-container button[data-action="save"]');
+      return {
+        login: visible('#btn-login'),
+        editing,
+        // Espo sets the tab title to the record name on detail/edit views.
+        name: document.title.trim() || null,
+        stage: editing
+          ? (document
+              .querySelector('.field[data-name="stage"] .selectize-input .item')
+              ?.getAttribute('data-value') ?? null)
+          : text('.record .field[data-name="stage"]'),
+        account: text('.record .field[data-name="account"]'),
+        amount: editing ? null : text('.record .field[data-name="amount"]'),
+      };
+    });
+
+    if (dom.login) return { view: 'login', url };
     if (!m) {
       return {
-        view: /^#Opportunity\/?(\?.*)?$/.test(hash)
-          ? 'opportunity-list'
-          : 'other',
+        view: /^#Opportunity\/?(\?.*)?$/.test(hash) ? 'opportunity-list' : 'other',
         url,
       };
     }
-
-    const editing = await page
-      .locator('.detail-button-container button[data-action="save"]')
-      .isVisible()
-      .catch(() => false);
-
-    const opp = await page.evaluate((isEdit) => {
-      const text = (sel: string) =>
-        (document.querySelector(sel) as HTMLElement | null)?.innerText.trim() ||
-        null;
-      // Espo sets the tab title to the record name on detail/edit views.
-      const name = document.title.trim() || null;
-      const stage = isEdit
-        ? (document
-            .querySelector('.field[data-name="stage"] .selectize-input .item')
-            ?.getAttribute('data-value') ?? null)
-        : text('.record .field[data-name="stage"]');
-      return {
-        name,
-        stage,
-        account: text('.record .field[data-name="account"]'),
-        amount: isEdit ? null : text('.record .field[data-name="amount"]'),
-      };
-    }, editing);
+    const editing = dom.editing;
+    const opp = dom;
 
     const original = this.stageAtEditStart.get(page);
     const unsavedChanges =
@@ -386,46 +394,43 @@ export class EspoService {
     };
   }
 
+  /**
+   * Reads the opportunity cards/rows on screen. With `waitForCards`, polls in
+   * the page until at least one appears (one round trip either way).
+   */
   private async readVisibleOpportunities(
     page: Page,
+    waitForCards = false,
   ): Promise<OpportunitySummary[]> {
-    return page.evaluate(() => {
-      const seen = new Map<
-        string,
-        { id: string; name: string; stage: string | null }
-      >();
-      document
-        .querySelectorAll<HTMLAnchorElement>(
-          'a.link[href^="#Opportunity/view/"]',
-        )
-        .forEach((a) => {
+    return page.evaluate(async (wait) => {
+      const read = () => {
+        const seen = new Map<string, { id: string; name: string; stage: string | null }>();
+        document.querySelectorAll<HTMLAnchorElement>('a.link[href^="#Opportunity/view/"]').forEach((a) => {
           const id = a.dataset.id;
           if (!id || seen.has(id)) return;
           const column = a.closest<HTMLElement>('.group-column-list');
           const row = a.closest('tr');
           const stage =
             column?.dataset.name ??
-            (
-              row?.querySelector('td[data-name="stage"]') as HTMLElement | null
-            )?.innerText.trim() ??
+            (row?.querySelector('td[data-name="stage"]') as HTMLElement | null)?.innerText.trim() ??
             null;
           seen.set(id, { id, name: a.title || a.innerText.trim(), stage });
         });
-      return [...seen.values()].slice(0, 25);
-    });
+        return [...seen.values()].slice(0, 25);
+      };
+      const deadline = Date.now() + (wait ? 15_000 : 0);
+      for (;;) {
+        const cards = read();
+        if (cards.length > 0 || Date.now() >= deadline) return cards;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }, waitForCards);
   }
 
   // ---------- helpers ----------
 
   private async isOnList(page: Page) {
     return (await this.readScreen(page)).view === 'opportunity-list';
-  }
-
-  private async waitForList(page: Page) {
-    await page
-      .locator('th.group-header, table.table tr[data-id]')
-      .first()
-      .waitFor({ timeout: 15_000 });
   }
 
   private async goHash(page: Page, hash: string) {
@@ -466,42 +471,35 @@ export class EspoService {
 
   /** Scrolls to and outlines the element the agent is about to use. */
   private async highlight(page: Page, selector: string, timeout = 10_000) {
-    const handle = await page
-      .waitForFunction(
-        (sel) => {
-          const el = [...document.querySelectorAll<HTMLElement>(sel)].find(
-            (e) => {
-              const r = e.getBoundingClientRect();
-              return (
-                r.width > 0 &&
-                r.height > 0 &&
-                getComputedStyle(e).visibility !== 'hidden'
-              );
-            },
-          );
-          if (!el) return null;
-          el.scrollIntoView({
-            block: 'center',
-            inline: 'nearest',
-            behavior: 'instant',
+    // One round trip: the page itself polls for the element, then scrolls to
+    // it, outlines it and returns where to click. (waitForFunction would need
+    // two more round trips to fetch and release the result handle.)
+    const point = await page.evaluate(
+      async ({ sel, timeout }) => {
+        const deadline = Date.now() + timeout;
+        for (;;) {
+          const el = [...document.querySelectorAll<HTMLElement>(sel)].find((e) => {
+            const r = e.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
           });
-          const prev = el.style.outline;
-          el.style.outline = '3px solid #7c5cff';
-          el.style.outlineOffset = '2px';
-          setTimeout(() => (el.style.outline = prev), 1200);
-          // A link that wraps onto two lines has a bounding box whose centre
-          // can fall between the text fragments; aim at the first line box.
-          const r = el.getClientRects()[0] ?? el.getBoundingClientRect();
-          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-        },
-        selector,
-        { timeout, polling: 100 },
-      )
-      .catch(() => {
-        throw new CrmActionError(`Couldn't find "${selector}" on screen.`);
-      });
-    const point = (await handle.jsonValue()) as { x: number; y: number };
-    void handle.dispose().catch(() => undefined);
+          if (el) {
+            el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+            const prev = el.style.outline;
+            el.style.outline = '3px solid #7c5cff';
+            el.style.outlineOffset = '2px';
+            setTimeout(() => (el.style.outline = prev), 1200);
+            // A link that wraps onto two lines has a bounding box whose centre
+            // can fall between the text fragments; aim at the first line box.
+            const r = el.getClientRects()[0] ?? el.getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+          }
+          if (Date.now() > deadline) return null;
+          await new Promise((res) => setTimeout(res, 100));
+        }
+      },
+      { sel: selector, timeout },
+    );
+    if (!point) throw new CrmActionError(`Couldn't find "${selector}" on screen.`);
     await new Promise((r) => setTimeout(r, this.paceMs));
     return point;
   }
