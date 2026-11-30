@@ -69,7 +69,20 @@ export const TOOL_DEFINITIONS = [
       'Report what the CRM currently shows: which view, and for an opportunity its name, stage, account and whether there are unsaved changes. Use this whenever you are unsure of the current state.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
+  {
+    type: 'function',
+    name: 'end_session',
+    description:
+      'End the voice session (hang up) after saying goodbye. Use when the user says they are done, e.g. "end session", "that\'s all", "goodbye".',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
 ] as const;
 
 export type ToolName = (typeof TOOL_DEFINITIONS)[number]['name'];
-export const TOOL_NAMES = TOOL_DEFINITIONS.map((t) => t.name) as ToolName[];
+
+/** Tools handled in the browser; they never reach the server. */
+export const CLIENT_TOOL_NAMES = ['end_session'] as const;
+export type ServerToolName = Exclude<ToolName, (typeof CLIENT_TOOL_NAMES)[number]>;
+export const TOOL_NAMES = TOOL_DEFINITIONS.map((t) => t.name).filter(
+  (n) => !(CLIENT_TOOL_NAMES as readonly string[]).includes(n),
+) as ServerToolName[];

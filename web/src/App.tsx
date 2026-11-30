@@ -61,6 +61,7 @@ export default function App() {
         onLog: (e) => setLog((l) => [...l, e]),
         onLogUpdate: (id, patch) =>
           setLog((l) => l.map((e) => (e.id === id ? ({ ...e, ...patch } as LogEntry) : e))),
+        onEnded: () => stop('agent_ended'),
       })
       agentRef.current = agent
       await agent.connect()
@@ -70,7 +71,7 @@ export default function App() {
     }
   }
 
-  function stop(reason: 'user_ended' | 'error' = 'user_ended') {
+  function stop(reason: 'user_ended' | 'agent_ended' | 'error' = 'user_ended') {
     agentRef.current?.close(reason)
     agentRef.current = null
     // Read from the ref: state may not have updated yet if start() just failed.

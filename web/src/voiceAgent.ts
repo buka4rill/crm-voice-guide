@@ -12,6 +12,8 @@ interface Callbacks {
   onStatus: (s: AgentStatus) => void
   onLog: (entry: LogEntry) => void
   onLogUpdate: (id: string, patch: Partial<LogEntry>) => void
+  /** The agent hung up (end_session tool), after finishing its goodbye. */
+  onEnded: () => void
 }
 
 interface FunctionCallItem {
@@ -97,6 +99,15 @@ export class VoiceAgent {
     }
   }
 
+  private endRequested = false
+  private endTimer?: number
+
+  private finishEnd() {
+    if (this.closed) return
+    window.clearTimeout(this.endTimer)
+    this.cb.onEnded()
+  }
+
   private markWaiting(kind: 'user' | 'tool' | 'greeting') {
     this.waitingSince = performance.now()
     this.waitingFor = kind
@@ -158,6 +169,10 @@ export class VoiceAgent {
         break
       case 'output_audio_buffer.stopped':
       case 'output_audio_buffer.cleared':
+        if (this.endRequested) {
+          this.finishEnd()
+          break
+        }
         if (!this.responseActive) this.cb.onStatus('listening')
         break
       case 'response.output_audio_transcript.done':
@@ -196,9 +211,21 @@ export class VoiceAgent {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private async handleResponseDone(response: any) {
-    const calls: FunctionCallItem[] = (response?.output ?? []).filter(
+    const allCalls: FunctionCallItem[] = (response?.output ?? []).filter(
       (i: FunctionCallItem) => i.type === 'function_call' && i.status !== 'incomplete',
     )
+
+    // end_session is handled here, not on the server: let the goodbye finish
+    // playing, then hang up.
+    if (allCalls.some((c) => c.name === 'end_session')) {
+      this.log.info('agent.end_session')
+      this.endRequested = true
+      this.cb.onStatus('speaking')
+      // If no audio is playing (or the stop event never arrives), end anyway.
+      this.endTimer = window.setTimeout(() => this.finishEnd(), 4000)
+      return
+    }
+    const calls = allCalls
 
     if (calls.length === 0) {
       if (this.pendingResponse) this.requestResponse()

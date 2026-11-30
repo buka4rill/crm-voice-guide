@@ -7,7 +7,7 @@ import {
   Stage,
   STAGES,
 } from '../crm/espo.service';
-import { TOOL_NAMES, ToolName } from './tools';
+import { ServerToolName as ToolName, TOOL_NAMES } from './tools';
 
 export type ToolResult =
   { ok: true; [k: string]: unknown } | { ok: false; error: string };

@@ -3,8 +3,12 @@ import { LogEntry, LogLevel, LogSink, LogStream } from './log-sink';
 
 /** Longest string value kept in a log entry; longer ones are truncated. */
 const MAX_STRING = 4_000;
-/** Keys whose values are never written to logs. */
-const SECRET_KEYS = /secret|token|api[-_]?key|authorization|password/i;
+/**
+ * Keys whose values are never written to logs. "token" alone would also hide
+ * usage counts like `total_tokens`, so only credential-style names match.
+ */
+const SECRET_KEYS =
+  /secret|api[-_]?key|authorization|password|cookie|^token$|(access|refresh|auth|id|session|bearer)[-_]?token$/i;
 
 /**
  * The single entry point for structured logs. Fans each entry out to every

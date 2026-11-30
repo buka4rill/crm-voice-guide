@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Page } from 'playwright-core';
 
@@ -55,6 +55,8 @@ export class EspoService {
     Page,
     { id: string; stage: string | null }
   >();
+
+  private readonly logger = new Logger(EspoService.name);
 
   constructor(config: ConfigService) {
     this.baseUrl = (
@@ -155,7 +157,12 @@ export class EspoService {
         .waitForURL((u) => u.hash === viewHash, { timeout: 4_000 })
         .then(() => true)
         .catch(() => false);
-      if (!navigated) await this.goHash(page, viewHash);
+      if (!navigated) {
+        this.logger.warn(
+          `Card click for ${id} did not open the record within 4s (now at ${new URL(page.url()).hash}); navigating directly`,
+        );
+        await this.goHash(page, viewHash);
+      }
     } else {
       await this.goHash(page, viewHash);
     }
@@ -482,7 +489,9 @@ export class EspoService {
           el.style.outline = '3px solid #7c5cff';
           el.style.outlineOffset = '2px';
           setTimeout(() => (el.style.outline = prev), 1200);
-          const r = el.getBoundingClientRect();
+          // A link that wraps onto two lines has a bounding box whose centre
+          // can fall between the text fragments; aim at the first line box.
+          const r = el.getClientRects()[0] ?? el.getBoundingClientRect();
           return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
         },
         selector,
