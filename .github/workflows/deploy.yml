@@ -38,7 +38,9 @@ jobs:
     environment: production
     steps:
       - uses: actions/checkout@v4
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      # Pinned to a commit (release 1.6): this step runs with FLY_API_TOKEN,
+      # so a change on the action's branch must not alter what executes.
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
       # Builds the Dockerfile on Fly's remote builder and rolls the machine.
       - run: flyctl deploy --remote-only -a crm-voice-guide
         env:
