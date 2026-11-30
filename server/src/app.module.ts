@@ -8,6 +8,7 @@ import { ToolRunnerService } from './agent/tool-runner.service';
 import { SessionsController } from './agent/sessions.controller';
 import { RealtimeController } from './realtime/realtime.controller';
 import { LoggingModule } from './logging/logging.module';
+import { HealthController } from './health.controller';
 
 @Module({
   imports: [
@@ -19,7 +20,7 @@ import { LoggingModule } from './logging/logging.module';
       exclude: ['/api/{*path}'],
     }),
   ],
-  controllers: [SessionsController, RealtimeController],
+  controllers: [SessionsController, RealtimeController, HealthController],
   providers: [BrowserService, EspoService, ToolRunnerService],
 })
 export class AppModule {}

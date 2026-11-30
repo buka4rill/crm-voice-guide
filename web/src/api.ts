@@ -10,7 +10,18 @@ export interface ToolResult {
 }
 
 async function json<T>(res: Response): Promise<T> {
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
+  if (!res.ok) {
+    // Nest errors look like {"statusCode":503,"message":"..."}: show the message.
+    const text = await res.text()
+    let message = text
+    try {
+      const body = JSON.parse(text) as { message?: string | string[] }
+      if (body.message) message = Array.isArray(body.message) ? body.message.join(', ') : body.message
+    } catch {
+      /* not JSON */
+    }
+    throw new Error(message || `Request failed (${res.status})`)
+  }
   return res.json() as Promise<T>
 }
 
@@ -20,10 +31,12 @@ export const api = {
   endSession: (id: string) =>
     fetch(`/api/sessions/${id}`, { method: 'DELETE', keepalive: true }).catch(() => undefined),
 
-  realtimeToken: () =>
-    fetch('/api/realtime/token', { method: 'POST' }).then((r) =>
-      json<{ clientSecret: string; model: string }>(r),
-    ),
+  realtimeToken: (sessionId: string) =>
+    fetch('/api/realtime/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId }),
+    }).then((r) => json<{ clientSecret: string; model: string }>(r)),
 
   runTool: (id: string, name: string, args: Record<string, unknown>) =>
     fetch(`/api/sessions/${id}/tools/${name}`, {

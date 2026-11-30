@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { VoiceAgent, type AgentStatus, type LogEntry } from './voiceAgent'
 
+/** Longest a single voice session may run on the public demo. */
+const SESSION_LIMIT_MIN = 12
+
 const STATUS_LABEL: Record<AgentStatus, string> = {
   idle: 'Not started',
   connecting: 'Connecting…',
@@ -30,6 +33,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const agentRef = useRef<VoiceAgent | null>(null)
   const sessionIdRef = useRef<string | null>(null)
+  const limitTimerRef = useRef<number | undefined>(undefined)
   const logEndRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -65,13 +69,19 @@ export default function App() {
       })
       agentRef.current = agent
       await agent.connect()
+      // Public demo: cap the session length (the server closes the browser at 15 min).
+      limitTimerRef.current = window.setTimeout(() => {
+        stop('time_limit')
+        setError(`Demo sessions are limited to ${SESSION_LIMIT_MIN} minutes. Click Start talking to begin a new one.`)
+      }, SESSION_LIMIT_MIN * 60_000)
     } catch (e) {
       setError((e as Error).message)
       stop('error')
     }
   }
 
-  function stop(reason: 'user_ended' | 'agent_ended' | 'error' = 'user_ended') {
+  function stop(reason: 'user_ended' | 'agent_ended' | 'error' | 'time_limit' = 'user_ended') {
+    window.clearTimeout(limitTimerRef.current)
     agentRef.current?.close(reason)
     agentRef.current = null
     // Read from the ref: state may not have updated yet if start() just failed.

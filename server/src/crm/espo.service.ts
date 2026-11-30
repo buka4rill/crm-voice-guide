@@ -26,6 +26,8 @@ export interface ScreenState {
     | 'opportunity-edit'
     | 'other';
   url: string;
+  /** Text of a pop-up dialog covering the page, if any. */
+  dialog?: string;
   opportunity?: {
     id: string;
     name: string;
@@ -103,9 +105,9 @@ export class EspoService {
 
   async openOpportunities(page: Page): Promise<OpportunitySummary[]> {
     await this.ensureLoggedIn(page);
-    const alreadyThere =
-      new URL(page.url()).hash.startsWith('#Opportunity') &&
-      !/#Opportunity\/(view|edit)/.test(page.url());
+    await this.ensureFormClosed(page);
+    // Decide from what's on screen, not the URL (see readScreen).
+    const alreadyThere = (await this.readScreen(page)).view === 'opportunity-list';
     if (!alreadyThere) await this.goHash(page, '#Opportunity');
 
     // One round trip: wait (in the page) for the search box, return its value.
@@ -148,6 +150,7 @@ export class EspoService {
 
   async openOpportunity(page: Page, idOrName: string): Promise<ScreenState> {
     await this.ensureLoggedIn(page);
+    await this.ensureFormClosed(page);
     const id = await this.resolveOpportunityId(page, idOrName.trim());
 
     const cardSelector = `a.link[data-id="${id}"]`;
@@ -244,6 +247,7 @@ export class EspoService {
 
   /** Picks a stage in the edit form. Does NOT save. */
   async setStage(page: Page, stage: Stage): Promise<ScreenState> {
+    await this.dismissLeaveDialog(page);
     const state = await this.readScreen(page);
     if (state.view === 'opportunity-detail') {
       await this.clickEdit(page, state);
@@ -270,6 +274,7 @@ export class EspoService {
 
   /** Clicks Save and confirms the saved detail view shows the expected stage. */
   async save(page: Page): Promise<ScreenState> {
+    await this.dismissLeaveDialog(page);
     const before = await this.readScreen(page);
     if (before.view !== 'opportunity-edit') {
       throw new CrmActionError('There is no open edit form to save.');
@@ -305,6 +310,8 @@ export class EspoService {
   }
 
   async cancelEdit(page: Page): Promise<ScreenState> {
+    // A "leave the form?" dialog may be covering the form; close it first.
+    await this.dismissLeaveDialog(page);
     const state = await this.readScreen(page);
     if (state.view !== 'opportunity-edit') return state;
     await this.click(
@@ -312,7 +319,7 @@ export class EspoService {
       '.detail-button-container button[data-action="cancelEdit"]',
     );
     // Espo may ask to confirm discarding changes.
-    const confirmSelector = '.modal-footer button[data-name="confirm"]';
+    const confirmSelector = '.modal.dialog-confirm.in button[data-name="confirm"]';
     if (
       await page
         .locator(confirmSelector)
@@ -348,9 +355,11 @@ export class EspoService {
       const text = (sel: string) =>
         (document.querySelector(sel) as HTMLElement | null)?.innerText.trim() || null;
       const editing = visible('.detail-button-container button[data-action="save"]');
+      const dialog = document.querySelector<HTMLElement>('.modal.in');
       return {
         login: visible('#btn-login'),
         editing,
+        dialog: dialog ? dialog.innerText.replace(/\s+/g, ' ').trim().slice(0, 200) : null,
         // Espo sets the tab title to the record name on detail/edit views.
         name: document.title.trim() || null,
         stage: editing
@@ -364,28 +373,36 @@ export class EspoService {
     });
 
     if (dom.login) return { view: 'login', url };
-    if (!m) {
+    const dialog = dom.dialog ? { dialog: dom.dialog } : {};
+    const original = this.stageAtEditStart.get(page);
+
+    // Trust the screen over the URL: when Espo asks "leave the form?", the
+    // hash has already changed to the target while the edit form is still
+    // what the user sees.
+    const id = m?.[2] ?? (dom.editing ? original?.id : undefined);
+    if (!id) {
       return {
         view: /^#Opportunity\/?(\?.*)?$/.test(hash) ? 'opportunity-list' : 'other',
         url,
+        ...dialog,
       };
     }
     const editing = dom.editing;
     const opp = dom;
 
-    const original = this.stageAtEditStart.get(page);
     const unsavedChanges =
       editing &&
       original !== undefined &&
-      original.id === m[2] &&
+      original.id === id &&
       original.stage !== opp.stage;
 
     return {
       view: editing ? 'opportunity-edit' : 'opportunity-detail',
       url,
+      ...dialog,
       opportunity: {
-        id: m[2],
-        name: opp.name ?? m[2],
+        id,
+        name: opp.name ?? id,
         stage: opp.stage,
         account: opp.account,
         amount: opp.amount,
@@ -434,9 +451,60 @@ export class EspoService {
   }
 
   private async goHash(page: Page, hash: string) {
+    await this.ensureFormClosed(page);
     // Callers wait for the specific element they need; Espo polls in the
     // background, so "network idle" would only add seconds of dead air.
     await page.evaluate((h) => (window.location.hash = h), hash);
+    // Safety net: if Espo still asks "leave the form?", stay on the form and
+    // report it rather than silently getting stuck behind the dialog.
+    const asked = await page.evaluate(async () => {
+      for (let i = 0; i < 6; i++) {
+        if (document.querySelector('.modal.dialog-confirm.in')) return true;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return false;
+    });
+    if (asked) {
+      await this.dismissLeaveDialog(page);
+      throw new CrmActionError(
+        'The edit form has unsaved changes, so the CRM asked whether to leave it. Ask the user whether to save (save_record) or discard (cancel_edit) first.',
+      );
+    }
+  }
+
+  /**
+   * Before navigating away from a record: an edit form without changes is
+   * closed; one WITH unsaved changes stops the action so the agent asks the
+   * user (never discard someone's change silently).
+   */
+  private async ensureFormClosed(page: Page) {
+    await this.dismissLeaveDialog(page);
+    const state = await this.readScreen(page);
+    if (state.view !== 'opportunity-edit') return;
+    if (state.opportunity?.unsavedChanges) {
+      const before = this.stageAtEditStart.get(page)?.stage;
+      throw new CrmActionError(
+        `"${state.opportunity.name}" is still open with an unsaved stage change (${before} -> ${state.opportunity.stage}). ` +
+          'Ask the user whether to save it (save_record) or discard it (cancel_edit) before going anywhere else.',
+      );
+    }
+    await this.cancelEdit(page);
+  }
+
+  /**
+   * Espo's "Are you sure you want to leave the form?" dialog: click Cancel,
+   * which keeps the form and restores the URL. Returns true if one was open.
+   */
+  private async dismissLeaveDialog(page: Page): Promise<boolean> {
+    const open = await page
+      .evaluate(() => !!document.querySelector('.modal.dialog-confirm.in button[data-name="cancel"]'))
+      .catch(() => false);
+    if (!open) return false;
+    await this.click(page, '.modal.dialog-confirm.in button[data-name="cancel"]', 3_000);
+    await page
+      .waitForFunction(() => !document.querySelector('.modal.dialog-confirm.in'), null, { timeout: 3_000 })
+      .catch(() => undefined);
+    return true;
   }
 
   /**

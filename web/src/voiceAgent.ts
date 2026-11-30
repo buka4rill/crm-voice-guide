@@ -67,7 +67,7 @@ export class VoiceAgent {
     const started = performance.now()
     this.log.info('client.start', { userAgent: navigator.userAgent })
     try {
-      const { clientSecret, model } = await api.realtimeToken()
+      const { clientSecret, model } = await api.realtimeToken(this.sessionId)
 
       this.pc = new RTCPeerConnection()
       this.pc.ontrack = (e) => (this.audioEl.srcObject = e.streams[0])

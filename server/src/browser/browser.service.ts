@@ -16,7 +16,10 @@ export interface BrowserSession {
   /** Embeddable live view (Browserbase only). Null when running a local browser. */
   liveViewUrl: string | null;
   bbSessionId?: string;
+  createdAt: number;
   lastUsed: number;
+  /** Realtime tokens issued for this session (capped to stop token farming). */
+  tokensIssued: number;
 }
 
 const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
@@ -32,8 +35,11 @@ export class BrowserService implements OnModuleDestroy {
   private readonly sessions = new Map<string, BrowserSession>();
   private readonly bb?: Browserbase;
   private readonly sweeper: NodeJS.Timeout;
+  /** Hard cap on a session's life, however active it is (public demo cost control). */
+  readonly maxLifetimeMs: number;
 
   constructor(private readonly config: ConfigService) {
+    this.maxLifetimeMs = Number(config.get('SESSION_MAX_MINUTES') ?? 15) * 60_000;
     const apiKey = config.get<string>('BROWSERBASE_API_KEY');
     if (apiKey) this.bb = new Browserbase({ apiKey });
     else
@@ -55,6 +61,12 @@ export class BrowserService implements OnModuleDestroy {
       const bbSession = await this.bb.sessions.create({
         ...(projectId ? { projectId } : {}),
         browserSettings: { viewport: { width: 1280, height: 800 } },
+        // keepAlive off: Browserbase ends the session when our connection
+        // drops, so a crash or redeploy can't leave a browser running.
+        keepAlive: false,
+        // Keep the browser close to the server (Fly region) to cut latency.
+        region: (this.config.get<string>('BROWSERBASE_REGION') ?? 'us-west-2') as
+          'us-west-2' | 'us-east-1' | 'eu-central-1' | 'ap-southeast-1',
       });
       bbSessionId = bbSession.id;
       browser = await chromium.connectOverCDP(bbSession.connectUrl);
@@ -79,7 +91,9 @@ export class BrowserService implements OnModuleDestroy {
       page,
       liveViewUrl,
       bbSessionId,
+      createdAt: Date.now(),
       lastUsed: Date.now(),
+      tokensIssued: 0,
     };
     this.sessions.set(id, session);
     this.logger.log(`Browser session ${id} created`);
@@ -111,10 +125,22 @@ export class BrowserService implements OnModuleDestroy {
     this.logger.log(`Browser session ${id} closed`);
   }
 
+  /** Number of browsers currently open. */
+  get count(): number {
+    return this.sessions.size;
+  }
+
+  /** Like get(), but returns undefined instead of throwing. */
+  find(id: string): BrowserSession | undefined {
+    return this.sessions.get(id);
+  }
+
   private async closeIdle() {
     const now = Date.now();
     for (const s of this.sessions.values()) {
-      if (now - s.lastUsed > IDLE_TIMEOUT_MS) await this.close(s.id);
+      if (now - s.lastUsed > IDLE_TIMEOUT_MS || now - s.createdAt > this.maxLifetimeMs) {
+        await this.close(s.id);
+      }
     }
   }
 

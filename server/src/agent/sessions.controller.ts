@@ -4,10 +4,17 @@ import {
   Controller,
   Delete,
   HttpCode,
+  HttpException,
+  HttpStatus,
   Param,
   Post,
+  Req,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { Request } from 'express';
 import { BrowserService } from '../browser/browser.service';
+import { clientIp, RateLimiter } from '../common/rate-limiter';
 import { EspoService } from '../crm/espo.service';
 import { LoggingService } from '../logging/logging.service';
 import { LogLevel } from '../logging/log-sink';
@@ -25,18 +32,48 @@ interface ClientEvent {
 
 @Controller('sessions')
 export class SessionsController {
+  private readonly perIp: RateLimiter;
+  private readonly maxConcurrent: number;
+
   constructor(
     private readonly browsers: BrowserService,
     private readonly espo: EspoService,
     private readonly tools: ToolRunnerService,
     private readonly logs: LoggingService,
-  ) {}
+    config: ConfigService,
+  ) {
+    this.perIp = new RateLimiter(Number(config.get('SESSIONS_PER_IP_PER_10_MIN') ?? 6), 10 * 60_000);
+    this.maxConcurrent = Number(config.get('MAX_CONCURRENT_SESSIONS') ?? 3);
+  }
 
   /** Starts a browser for this visitor, logged in and on the Opportunities board. */
   @Post()
-  async create() {
+  async create(@Req() req: Request) {
+    const ip = clientIp(req);
+    // Public demo cost control: each session costs Browserbase + OpenAI time.
+    if (!this.perIp.allow(ip)) {
+      this.logs.server('warn', 'session.rate_limited', { ip });
+      throw new HttpException(
+        'Too many sessions from your network. Please wait a few minutes and try again.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    if (this.browsers.count >= this.maxConcurrent) {
+      this.logs.server('warn', 'session.capacity_full', { ip, open: this.browsers.count });
+      throw new ServiceUnavailableException(
+        'The demo is busy with other visitors right now. Please try again in a minute.',
+      );
+    }
     const started = Date.now();
-    const session = await this.browsers.create();
+    let session: Awaited<ReturnType<BrowserService['create']>>;
+    try {
+      session = await this.browsers.create();
+    } catch (e) {
+      this.logs.server('error', 'session.browser_failed', { ip, error: (e as Error).message });
+      throw new ServiceUnavailableException(
+        "Couldn't start a browser for the demo. Please try again in a minute.",
+      );
+    }
     try {
       await this.espo.openOpportunities(session.page);
     } catch (e) {

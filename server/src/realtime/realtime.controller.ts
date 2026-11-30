@@ -1,10 +1,15 @@
 import {
   BadGatewayException,
+  Body,
   Controller,
+  ForbiddenException,
   InternalServerErrorException,
   Post,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { BrowserService } from '../browser/browser.service';
+
+const MAX_TOKENS_PER_SESSION = 3;
 import { AGENT_INSTRUCTIONS } from '../agent/instructions';
 import { TOOL_DEFINITIONS } from '../agent/tools';
 import { LoggingService } from '../logging/logging.service';
@@ -19,10 +24,23 @@ export class RealtimeController {
   constructor(
     private readonly config: ConfigService,
     private readonly logs: LoggingService,
+    private readonly browsers: BrowserService,
   ) {}
 
+  /**
+   * Only issued for an active browser session (which is itself rate limited),
+   * a few times per session, so the public URL can't be used to farm tokens.
+   */
   @Post('token')
-  async token() {
+  async token(@Body() body: { sessionId?: string }) {
+    const session = body?.sessionId ? this.browsers.find(body.sessionId) : undefined;
+    if (!session) throw new ForbiddenException('Start a session first.');
+    if (session.tokensIssued >= MAX_TOKENS_PER_SESSION) {
+      this.logs.server('warn', 'realtime.token_limit', { sessionId: session.id });
+      throw new ForbiddenException('Too many voice connections for this session. Please start a new one.');
+    }
+    session.tokensIssued++;
+
     const apiKey = this.config.get<string>('OPENAI_API_KEY');
     if (!apiKey) throw new InternalServerErrorException('OPENAI_API_KEY is not configured');
     const model = this.config.get<string>('OPENAI_REALTIME_MODEL') ?? 'gpt-realtime';
@@ -31,7 +49,8 @@ export class RealtimeController {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        expires_after: { anchor: 'created_at', seconds: 600 },
+        // Only needed to open the call, which happens within seconds.
+        expires_after: { anchor: 'created_at', seconds: 120 },
         session: {
           type: 'realtime',
           model,
