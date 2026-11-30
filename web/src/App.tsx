@@ -26,10 +26,10 @@ export default function App() {
   const [status, setStatus] = useState<AgentStatus>('idle')
   const [log, setLog] = useState<LogEntry[]>([])
   const [liveViewUrl, setLiveViewUrl] = useState<string | null>(null)
-  const [sessionId, setSessionId] = useState<string | null>(null)
   const [muted, setMuted] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const agentRef = useRef<VoiceAgent | null>(null)
+  const sessionIdRef = useRef<string | null>(null)
   const logEndRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -39,10 +39,14 @@ export default function App() {
   }, [log])
 
   useEffect(() => {
-    const onUnload = () => sessionId && api.endSession(sessionId)
+    const onUnload = () => {
+      // Flushes the conversation log with sendBeacon before the tab goes away.
+      agentRef.current?.close('page_closed')
+      if (sessionIdRef.current) api.endSession(sessionIdRef.current)
+    }
     window.addEventListener('pagehide', onUnload)
     return () => window.removeEventListener('pagehide', onUnload)
-  }, [sessionId])
+  }, [])
 
   async function start() {
     setError(null)
@@ -50,7 +54,7 @@ export default function App() {
     setStatus('connecting')
     try {
       const s = await api.startSession()
-      setSessionId(s.sessionId)
+      sessionIdRef.current = s.sessionId
       setLiveViewUrl(s.liveViewUrl)
       const agent = new VoiceAgent(s.sessionId, {
         onStatus: setStatus,
@@ -62,15 +66,16 @@ export default function App() {
       await agent.connect()
     } catch (e) {
       setError((e as Error).message)
-      stop()
+      stop('error')
     }
   }
 
-  function stop() {
-    agentRef.current?.close()
+  function stop(reason: 'user_ended' | 'error' = 'user_ended') {
+    agentRef.current?.close(reason)
     agentRef.current = null
-    if (sessionId) api.endSession(sessionId)
-    setSessionId(null)
+    // Read from the ref: state may not have updated yet if start() just failed.
+    if (sessionIdRef.current) api.endSession(sessionIdRef.current)
+    sessionIdRef.current = null
     setLiveViewUrl(null)
     setStatus('idle')
     setMuted(false)
@@ -100,7 +105,7 @@ export default function App() {
             </button>
           ) : (
             <>
-              <button className="danger" onClick={stop}>
+              <button className="danger" onClick={() => stop()}>
                 End session
               </button>
               <button onClick={toggleMute} disabled={status === 'connecting'}>
@@ -125,6 +130,9 @@ export default function App() {
               <li>“Actually, make it Negotiation.”</li>
               <li>“Wait, what does Qualification mean?”</li>
             </ul>
+            <p className="privacy">
+              Conversations are logged as text (no audio) to improve this demo.
+            </p>
           </div>
         )}
 

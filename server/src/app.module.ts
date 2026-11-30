@@ -7,10 +7,12 @@ import { EspoService } from './crm/espo.service';
 import { ToolRunnerService } from './agent/tool-runner.service';
 import { SessionsController } from './agent/sessions.controller';
 import { RealtimeController } from './realtime/realtime.controller';
+import { LoggingModule } from './logging/logging.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, envFilePath: ['.env', '../.env'] }),
+    LoggingModule,
     // In production the built Vite app is served from the same origin.
     ServeStaticModule.forRoot({
       rootPath: join(__dirname, '..', '..', 'web', 'dist'),

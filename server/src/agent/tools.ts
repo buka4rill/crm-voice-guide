@@ -26,10 +26,13 @@ export const TOOL_DEFINITIONS = [
   {
     type: 'function',
     name: 'open_opportunity',
-    description: 'Open one opportunity record by id (from search results). Returns what the record shows.',
+    description:
+      'Open one opportunity record. Pass the exact `id` field from search_opportunities or open_opportunities results (a 17-character code like "5f630682cd9da29ef"), not the deal name. Returns what the record shows.',
     parameters: {
       type: 'object',
-      properties: { id: { type: 'string' } },
+      properties: {
+        id: { type: 'string', description: 'The id value from search results, copied exactly.' },
+      },
       required: ['id'],
       additionalProperties: false,
     },

@@ -62,6 +62,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .hints { font-size: 14px; color: var(--muted); }
 .hints p { margin: 0 0 4px; }
 .hints ul { margin: 0; padding-left: 18px; line-height: 1.6; }
+.hints .privacy { margin-top: 12px; font-size: 12px; }
 
 .log { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
 .line { line-height: 1.45; }

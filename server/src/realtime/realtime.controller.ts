@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { AGENT_INSTRUCTIONS } from '../agent/instructions';
 import { TOOL_DEFINITIONS } from '../agent/tools';
+import { LoggingService } from '../logging/logging.service';
 
 /**
  * Mints a short-lived OpenAI Realtime client secret. The browser uses it to
@@ -15,7 +16,10 @@ import { TOOL_DEFINITIONS } from '../agent/tools';
  */
 @Controller('realtime')
 export class RealtimeController {
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    private readonly logs: LoggingService,
+  ) {}
 
   @Post('token')
   async token() {
@@ -49,9 +53,12 @@ export class RealtimeController {
     });
 
     if (!res.ok) {
-      throw new BadGatewayException(`OpenAI rejected the session: ${await res.text()}`);
+      const body = await res.text();
+      this.logs.server('error', 'realtime.token_failed', { status: res.status, model, body });
+      throw new BadGatewayException(`OpenAI rejected the session: ${body}`);
     }
     const data = (await res.json()) as { value: string; expires_at: number };
+    this.logs.server('info', 'realtime.token_issued', { model });
     return { clientSecret: data.value, expiresAt: data.expires_at, model };
   }
 }
