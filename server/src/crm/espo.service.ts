@@ -130,7 +130,7 @@ export class EspoService {
       await box.fill('');
       await this.afterListLoad(page, () => box.press('Enter'));
     }
-    return this.readVisibleOpportunities(page, true);
+    return this.readVisibleOpportunities(page, 15_000);
   }
 
   async searchOpportunities(
@@ -145,7 +145,15 @@ export class EspoService {
     const term = query.startsWith('%') ? query : `%${query}`;
     await box.fill(term);
     await this.afterListLoad(page, () => box.press('Enter'));
-    return this.readVisibleOpportunities(page);
+    const results = await this.readVisibleOpportunities(page);
+    if (results.length > 0) return results;
+    // Seen live: a search reported 0 results that a later identical search
+    // found. Give the board a moment to render before saying "nothing found".
+    const retried = await this.readVisibleOpportunities(page, 2_000);
+    this.logger.warn(
+      `Search "${query}" showed 0 results at first; ${retried.length} after waiting up to 2s`,
+    );
+    return retried;
   }
 
   async openOpportunity(page: Page, idOrName: string): Promise<ScreenState> {
@@ -412,12 +420,12 @@ export class EspoService {
   }
 
   /**
-   * Reads the opportunity cards/rows on screen. With `waitForCards`, polls in
-   * the page until at least one appears (one round trip either way).
+   * Reads the opportunity cards/rows on screen. With `waitMs` > 0, polls in
+   * the page until at least one appears or the time is up (one round trip).
    */
   private async readVisibleOpportunities(
     page: Page,
-    waitForCards = false,
+    waitMs = 0,
   ): Promise<OpportunitySummary[]> {
     return page.evaluate(async (wait) => {
       const read = () => {
@@ -435,13 +443,13 @@ export class EspoService {
         });
         return [...seen.values()].slice(0, 25);
       };
-      const deadline = Date.now() + (wait ? 15_000 : 0);
+      const deadline = Date.now() + wait;
       for (;;) {
         const cards = read();
         if (cards.length > 0 || Date.now() >= deadline) return cards;
         await new Promise((r) => setTimeout(r, 100));
       }
-    }, waitForCards);
+    }, waitMs);
   }
 
   // ---------- helpers ----------

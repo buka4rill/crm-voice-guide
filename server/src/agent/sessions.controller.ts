@@ -15,6 +15,7 @@ import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
 import { BrowserService } from '../browser/browser.service';
 import { clientIp, RateLimiter } from '../common/rate-limiter';
+import { visitorInfo } from '../common/visitor';
 import { EspoService } from '../crm/espo.service';
 import { LoggingService } from '../logging/logging.service';
 import { LogLevel } from '../logging/log-sink';
@@ -48,18 +49,20 @@ export class SessionsController {
 
   /** Starts a browser for this visitor, logged in and on the Opportunities board. */
   @Post()
-  async create(@Req() req: Request) {
-    const ip = clientIp(req);
+  async create(@Req() req: Request, @Body() body: { owner?: boolean }) {
+    const ip = clientIp(req); // used in memory for rate limiting only, never logged
+    // Who started this session: the owner's own browser (?me=1) or a visitor.
+    const visitor = { owner: body?.owner === true, ...visitorInfo(req) };
     // Public demo cost control: each session costs Browserbase + OpenAI time.
     if (!this.perIp.allow(ip)) {
-      this.logs.server('warn', 'session.rate_limited', { ip });
+      this.logs.server('warn', 'session.rate_limited', visitor);
       throw new HttpException(
         'Too many sessions from your network. Please wait a few minutes and try again.',
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
     if (this.browsers.count >= this.maxConcurrent) {
-      this.logs.server('warn', 'session.capacity_full', { ip, open: this.browsers.count });
+      this.logs.server('warn', 'session.capacity_full', { ...visitor, open: this.browsers.count });
       throw new ServiceUnavailableException(
         'The demo is busy with other visitors right now. Please try again in a minute.',
       );
@@ -69,7 +72,7 @@ export class SessionsController {
     try {
       session = await this.browsers.create();
     } catch (e) {
-      this.logs.server('error', 'session.browser_failed', { ip, error: (e as Error).message });
+      this.logs.server('error', 'session.browser_failed', { ...visitor, error: (e as Error).message });
       throw new ServiceUnavailableException(
         "Couldn't start a browser for the demo. Please try again in a minute.",
       );
@@ -85,6 +88,7 @@ export class SessionsController {
       throw e;
     }
     this.logs.conversation(session.id, 'info', 'session.started', {
+      ...visitor,
       liveView: !!session.liveViewUrl,
       ms: Date.now() - started,
     });

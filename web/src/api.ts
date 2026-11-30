@@ -26,7 +26,12 @@ async function json<T>(res: Response): Promise<T> {
 }
 
 export const api = {
-  startSession: () => fetch('/api/sessions', { method: 'POST' }).then((r) => json<StartedSession>(r)),
+  startSession: (owner: boolean) =>
+    fetch('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ owner }),
+    }).then((r) => json<StartedSession>(r)),
 
   endSession: (id: string) =>
     fetch(`/api/sessions/${id}`, { method: 'DELETE', keepalive: true }).catch(() => undefined),

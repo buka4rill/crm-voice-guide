@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { VoiceAgent, type AgentStatus, type LogEntry } from './voiceAgent'
+import { readOwnerFlag } from './owner'
+
+// Read once on page load (also strips ?me=1 / ?me=0 from the address bar).
+const IS_OWNER = readOwnerFlag()
 
 /** Longest a single voice session may run on the public demo. */
 const SESSION_LIMIT_MIN = 12
@@ -57,7 +61,7 @@ export default function App() {
     setLog([])
     setStatus('connecting')
     try {
-      const s = await api.startSession()
+      const s = await api.startSession(IS_OWNER)
       sessionIdRef.current = s.sessionId
       setLiveViewUrl(s.liveViewUrl)
       const agent = new VoiceAgent(s.sessionId, {
@@ -146,7 +150,9 @@ export default function App() {
               <li>“Wait, what does Qualification mean?”</li>
             </ul>
             <p className="privacy">
-              Conversations are logged as text (no audio) to improve this demo.
+              Conversations are logged as text (no audio), with the visitor's approximate region and
+              browser, to improve this demo.
+              {IS_OWNER && <> This browser is marked as the owner's.</>}
             </p>
           </div>
         )}
