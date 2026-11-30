@@ -39,7 +39,11 @@ export class LogsController {
   }
 
   @Get('sessions')
-  async sessions(@Req() req: Request, @Headers('x-logs-password') pw?: string, @Query('days') days?: string) {
+  async sessions(
+    @Req() req: Request,
+    @Headers('x-logs-password') pw?: string,
+    @Query('days') days?: string,
+  ) {
     this.authorize(req, pw);
     const n = Math.min(Math.max(Number(days) || 14, 1), 60);
     return this.logsService.listSessions(n);
@@ -60,7 +64,10 @@ export class LogsController {
     if (!this.password) throw new NotFoundException(); // viewer disabled
     const ip = clientIp(req);
     const tooMany = () =>
-      new HttpException('Too many wrong passwords. Try again in 15 minutes.', HttpStatus.TOO_MANY_REQUESTS);
+      new HttpException(
+        'Too many wrong passwords. Try again in 15 minutes.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
     // Lockout first: once locked, even the right password is refused, so the
     // lockout actually stops guessing.
     if (this.failures.blocked(ip)) throw tooMany();

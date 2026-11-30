@@ -22,9 +22,13 @@ export class NotifierService {
     private readonly logs: LoggingService,
   ) {
     const topic = config.get<string>('NTFY_TOPIC');
-    const server = (config.get<string>('NTFY_SERVER') ?? 'https://ntfy.sh').replace(/\/$/, '');
+    const server = (
+      config.get<string>('NTFY_SERVER') ?? 'https://ntfy.sh'
+    ).replace(/\/$/, '');
     this.topicUrl = topic ? `${server}/${encodeURIComponent(topic)}` : null;
-    this.appUrl = (config.get<string>('PUBLIC_URL') ?? 'https://crm-voice-guide.fly.dev').replace(/\/$/, '');
+    this.appUrl = (
+      config.get<string>('PUBLIC_URL') ?? 'https://crm-voice-guide.fly.dev'
+    ).replace(/\/$/, '');
   }
 
   /** Fire-and-forget: notify that a visitor (non-owner) session started. */
@@ -39,7 +43,12 @@ export class NotifierService {
     });
   }
 
-  private async send(n: { title: string; body: string; click: string; sessionId: string }) {
+  private async send(n: {
+    title: string;
+    body: string;
+    click: string;
+    sessionId: string;
+  }) {
     try {
       const res = await fetch(this.topicUrl!, {
         method: 'POST',

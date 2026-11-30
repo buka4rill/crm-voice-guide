@@ -45,7 +45,10 @@ export class SessionsController {
     private readonly notifier: NotifierService,
     config: ConfigService,
   ) {
-    this.perIp = new RateLimiter(Number(config.get('SESSIONS_PER_IP_PER_10_MIN') ?? 6), 10 * 60_000);
+    this.perIp = new RateLimiter(
+      Number(config.get('SESSIONS_PER_IP_PER_10_MIN') ?? 6),
+      10 * 60_000,
+    );
     this.maxConcurrent = Number(config.get('MAX_CONCURRENT_SESSIONS') ?? 3);
   }
 
@@ -64,7 +67,10 @@ export class SessionsController {
       );
     }
     if (this.browsers.count >= this.maxConcurrent) {
-      this.logs.server('warn', 'session.capacity_full', { ...visitor, open: this.browsers.count });
+      this.logs.server('warn', 'session.capacity_full', {
+        ...visitor,
+        open: this.browsers.count,
+      });
       throw new ServiceUnavailableException(
         'The demo is busy with other visitors right now. Please try again in a minute.',
       );
@@ -74,7 +80,10 @@ export class SessionsController {
     try {
       session = await this.browsers.create();
     } catch (e) {
-      this.logs.server('error', 'session.browser_failed', { ...visitor, error: (e as Error).message });
+      this.logs.server('error', 'session.browser_failed', {
+        ...visitor,
+        error: (e as Error).message,
+      });
       throw new ServiceUnavailableException(
         "Couldn't start a browser for the demo. Please try again in a minute.",
       );
@@ -95,7 +104,8 @@ export class SessionsController {
       ms: Date.now() - started,
     });
     // Phone push for anyone who isn't the owner (e.g. a reviewer). Async.
-    if (!visitor.owner) this.notifier.visitorSessionStarted(session.id, visitor);
+    if (!visitor.owner)
+      this.notifier.visitorSessionStarted(session.id, visitor);
     return { sessionId: session.id, liveViewUrl: session.liveViewUrl };
   }
 
@@ -122,8 +132,11 @@ export class SessionsController {
     @Param('id') id: string,
     @Body() body: { events?: ClientEvent[]; sentAt?: string },
   ) {
-    if (!SESSION_ID.test(id)) throw new BadRequestException('Invalid session id');
-    const events = Array.isArray(body?.events) ? body.events.slice(0, MAX_EVENTS_PER_BATCH) : [];
+    if (!SESSION_ID.test(id))
+      throw new BadRequestException('Invalid session id');
+    const events = Array.isArray(body?.events)
+      ? body.events.slice(0, MAX_EVENTS_PER_BATCH)
+      : [];
     // The visitor's computer clock can be seconds off. Shift its timestamps
     // onto server time so one conversation file reads in true order.
     // (Includes the batch's network delay, ~0.1 s, which is fine for logs.)
@@ -139,13 +152,18 @@ export class SessionsController {
         data.ts = new Date(clientMs + (usableSkew ? skewMs : 0)).toISOString();
         data.clientTs = ts;
       }
-      const safeLevel: LogLevel = ['debug', 'info', 'warn', 'error'].includes(level as string)
+      const safeLevel: LogLevel = ['debug', 'info', 'warn', 'error'].includes(
+        level as string,
+      )
         ? (level as LogLevel)
         : 'info';
       this.logs.conversation(id, safeLevel, event.slice(0, 64), data, 'client');
       // Surface client-side problems in the server log too.
       if (safeLevel === 'error' || safeLevel === 'warn') {
-        this.logs.server(safeLevel, `client.${event.slice(0, 64)}`, { sessionId: id, ...data });
+        this.logs.server(safeLevel, `client.${event.slice(0, 64)}`, {
+          sessionId: id,
+          ...data,
+        });
       }
     }
   }

@@ -23,7 +23,18 @@ import { NotifierService } from './common/notifier.service';
       exclude: ['/api/{*path}'],
     }),
   ],
-  controllers: [SessionsController, RealtimeController, HealthController, LogsController],
-  providers: [BrowserService, EspoService, ToolRunnerService, LogsService, NotifierService],
+  controllers: [
+    SessionsController,
+    RealtimeController,
+    HealthController,
+    LogsController,
+  ],
+  providers: [
+    BrowserService,
+    EspoService,
+    ToolRunnerService,
+    LogsService,
+    NotifierService,
+  ],
 })
 export class AppModule {}

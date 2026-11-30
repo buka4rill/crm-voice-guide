@@ -15,13 +15,18 @@ export class RateLimiter {
   /** True if the key has used up its limit (does not record a hit). */
   blocked(key: string): boolean {
     const now = Date.now();
-    return (this.hits.get(key) ?? []).filter((t) => now - t < this.windowMs).length >= this.limit;
+    return (
+      (this.hits.get(key) ?? []).filter((t) => now - t < this.windowMs)
+        .length >= this.limit
+    );
   }
 
   /** Records a hit and returns true if it's within the limit. */
   allow(key: string): boolean {
     const now = Date.now();
-    const recent = (this.hits.get(key) ?? []).filter((t) => now - t < this.windowMs);
+    const recent = (this.hits.get(key) ?? []).filter(
+      (t) => now - t < this.windowMs,
+    );
     if (recent.length >= this.limit) {
       this.hits.set(key, recent);
       return false;

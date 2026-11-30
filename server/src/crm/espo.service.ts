@@ -75,7 +75,11 @@ export class EspoService {
     } else {
       // Fast path (one round trip): already logged in and the app is up.
       const loggedIn = await page
-        .evaluate(() => document.body?.classList.contains('has-navbar') && !document.querySelector('#btn-login'))
+        .evaluate(
+          () =>
+            document.body?.classList.contains('has-navbar') &&
+            !document.querySelector('#btn-login'),
+        )
         .catch(() => false);
       if (loggedIn) return;
     }
@@ -91,9 +95,13 @@ export class EspoService {
         .catch(() => false);
     if (!(await ready())) {
       // E.g. Espo's "not found" page drops the app shell. Reload to recover.
-      await page.goto(`${this.baseUrl}/#Opportunity`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${this.baseUrl}/#Opportunity`, {
+        waitUntil: 'domcontentloaded',
+      });
       if (!(await ready())) {
-        throw new CrmActionError('The CRM did not load. It may be temporarily unavailable.');
+        throw new CrmActionError(
+          'The CRM did not load. It may be temporarily unavailable.',
+        );
       }
     }
     if (await loginBtn.isVisible()) {
@@ -107,7 +115,8 @@ export class EspoService {
     await this.ensureLoggedIn(page);
     await this.ensureFormClosed(page);
     // Decide from what's on screen, not the URL (see readScreen).
-    const alreadyThere = (await this.readScreen(page)).view === 'opportunity-list';
+    const alreadyThere =
+      (await this.readScreen(page)).view === 'opportunity-list';
     if (!alreadyThere) await this.goHash(page, '#Opportunity');
 
     // One round trip: wait (in the page) for the search box, return its value.
@@ -116,13 +125,16 @@ export class EspoService {
     const remembered = await page.evaluate(async () => {
       const deadline = Date.now() + 15_000;
       for (;;) {
-        const box = document.querySelector<HTMLInputElement>('input[data-name="textFilter"]');
+        const box = document.querySelector<HTMLInputElement>(
+          'input[data-name="textFilter"]',
+        );
         if (box && box.getBoundingClientRect().width > 0) return box.value;
         if (Date.now() > deadline) return null;
         await new Promise((r) => setTimeout(r, 100));
       }
     });
-    if (remembered === null) throw new CrmActionError('The Opportunities board did not load.');
+    if (remembered === null)
+      throw new CrmActionError('The Opportunities board did not load.');
 
     // Espo remembers the last search, so clear it to show the whole board.
     if (remembered) {
@@ -193,7 +205,9 @@ export class EspoService {
       .catch(async () => {
         // Don't leave the browser on an error page for the next action.
         await page
-          .goto(`${this.baseUrl}/#Opportunity`, { waitUntil: 'domcontentloaded' })
+          .goto(`${this.baseUrl}/#Opportunity`, {
+            waitUntil: 'domcontentloaded',
+          })
           .catch(() => undefined);
         throw new CrmActionError(
           `Opportunity ${id} didn't open; it may have been deleted. Search for it again and use an id from the results.`,
@@ -213,10 +227,15 @@ export class EspoService {
    * from search results. Espo ids are 17 hex chars; anything else is treated
    * as a name and resolved by searching, so a slip doesn't become dead air.
    */
-  private async resolveOpportunityId(page: Page, idOrName: string): Promise<string> {
+  private async resolveOpportunityId(
+    page: Page,
+    idOrName: string,
+  ): Promise<string> {
     if (/^[a-f0-9]{17}$/i.test(idOrName)) return idOrName;
     const matches = await this.searchOpportunities(page, idOrName);
-    const exact = matches.filter((m) => m.name.toLowerCase() === idOrName.toLowerCase());
+    const exact = matches.filter(
+      (m) => m.name.toLowerCase() === idOrName.toLowerCase(),
+    );
     const pick = exact.length === 1 ? exact : matches;
     if (pick.length === 1) return pick[0].id;
     throw new CrmActionError(
@@ -250,7 +269,10 @@ export class EspoService {
       id: state.opportunity!.id,
       stage: state.opportunity!.stage,
     });
-    await this.click(page, '.detail-button-container button[data-action="edit"]');
+    await this.click(
+      page,
+      '.detail-button-container button[data-action="edit"]',
+    );
   }
 
   /** Picks a stage in the edit form. Does NOT save. */
@@ -260,7 +282,9 @@ export class EspoService {
     if (state.view === 'opportunity-detail') {
       await this.clickEdit(page, state);
     } else if (state.view !== 'opportunity-edit') {
-      throw new CrmActionError('Open an opportunity before changing its stage.');
+      throw new CrmActionError(
+        'Open an opportunity before changing its stage.',
+      );
     }
     // click() waits for each element, so the edit form and the dropdown
     // option are both awaited as part of the click.
@@ -327,7 +351,8 @@ export class EspoService {
       '.detail-button-container button[data-action="cancelEdit"]',
     );
     // Espo may ask to confirm discarding changes.
-    const confirmSelector = '.modal.dialog-confirm.in button[data-name="confirm"]';
+    const confirmSelector =
+      '.modal.dialog-confirm.in button[data-name="confirm"]';
     if (
       await page
         .locator(confirmSelector)
@@ -361,13 +386,18 @@ export class EspoService {
         return r.width > 0 && r.height > 0;
       };
       const text = (sel: string) =>
-        (document.querySelector(sel) as HTMLElement | null)?.innerText.trim() || null;
-      const editing = visible('.detail-button-container button[data-action="save"]');
+        (document.querySelector(sel) as HTMLElement | null)?.innerText.trim() ||
+        null;
+      const editing = visible(
+        '.detail-button-container button[data-action="save"]',
+      );
       const dialog = document.querySelector<HTMLElement>('.modal.in');
       return {
         login: visible('#btn-login'),
         editing,
-        dialog: dialog ? dialog.innerText.replace(/\s+/g, ' ').trim().slice(0, 200) : null,
+        dialog: dialog
+          ? dialog.innerText.replace(/\s+/g, ' ').trim().slice(0, 200)
+          : null,
         // Espo sets the tab title to the record name on detail/edit views.
         name: document.title.trim() || null,
         stage: editing
@@ -390,7 +420,9 @@ export class EspoService {
     const id = m?.[2] ?? (dom.editing ? original?.id : undefined);
     if (!id) {
       return {
-        view: /^#Opportunity\/?(\?.*)?$/.test(hash) ? 'opportunity-list' : 'other',
+        view: /^#Opportunity\/?(\?.*)?$/.test(hash)
+          ? 'opportunity-list'
+          : 'other',
         url,
         ...dialog,
       };
@@ -429,18 +461,29 @@ export class EspoService {
   ): Promise<OpportunitySummary[]> {
     return page.evaluate(async (wait) => {
       const read = () => {
-        const seen = new Map<string, { id: string; name: string; stage: string | null }>();
-        document.querySelectorAll<HTMLAnchorElement>('a.link[href^="#Opportunity/view/"]').forEach((a) => {
-          const id = a.dataset.id;
-          if (!id || seen.has(id)) return;
-          const column = a.closest<HTMLElement>('.group-column-list');
-          const row = a.closest('tr');
-          const stage =
-            column?.dataset.name ??
-            (row?.querySelector('td[data-name="stage"]') as HTMLElement | null)?.innerText.trim() ??
-            null;
-          seen.set(id, { id, name: a.title || a.innerText.trim(), stage });
-        });
+        const seen = new Map<
+          string,
+          { id: string; name: string; stage: string | null }
+        >();
+        document
+          .querySelectorAll<HTMLAnchorElement>(
+            'a.link[href^="#Opportunity/view/"]',
+          )
+          .forEach((a) => {
+            const id = a.dataset.id;
+            if (!id || seen.has(id)) return;
+            const column = a.closest<HTMLElement>('.group-column-list');
+            const row = a.closest('tr');
+            const stage =
+              column?.dataset.name ??
+              (
+                row?.querySelector(
+                  'td[data-name="stage"]',
+                ) as HTMLElement | null
+              )?.innerText.trim() ??
+              null;
+            seen.set(id, { id, name: a.title || a.innerText.trim(), stage });
+          });
         return [...seen.values()].slice(0, 25);
       };
       const deadline = Date.now() + wait;
@@ -505,12 +548,25 @@ export class EspoService {
    */
   private async dismissLeaveDialog(page: Page): Promise<boolean> {
     const open = await page
-      .evaluate(() => !!document.querySelector('.modal.dialog-confirm.in button[data-name="cancel"]'))
+      .evaluate(
+        () =>
+          !!document.querySelector(
+            '.modal.dialog-confirm.in button[data-name="cancel"]',
+          ),
+      )
       .catch(() => false);
     if (!open) return false;
-    await this.click(page, '.modal.dialog-confirm.in button[data-name="cancel"]', 3_000);
+    await this.click(
+      page,
+      '.modal.dialog-confirm.in button[data-name="cancel"]',
+      3_000,
+    );
     await page
-      .waitForFunction(() => !document.querySelector('.modal.dialog-confirm.in'), null, { timeout: 3_000 })
+      .waitForFunction(
+        () => !document.querySelector('.modal.dialog-confirm.in'),
+        null,
+        { timeout: 3_000 },
+      )
       .catch(() => undefined);
     return true;
   }
@@ -554,12 +610,22 @@ export class EspoService {
       async ({ sel, timeout }) => {
         const deadline = Date.now() + timeout;
         for (;;) {
-          const el = [...document.querySelectorAll<HTMLElement>(sel)].find((e) => {
-            const r = e.getBoundingClientRect();
-            return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
-          });
+          const el = [...document.querySelectorAll<HTMLElement>(sel)].find(
+            (e) => {
+              const r = e.getBoundingClientRect();
+              return (
+                r.width > 0 &&
+                r.height > 0 &&
+                getComputedStyle(e).visibility !== 'hidden'
+              );
+            },
+          );
           if (el) {
-            el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+            el.scrollIntoView({
+              block: 'center',
+              inline: 'nearest',
+              behavior: 'instant',
+            });
             const prev = el.style.outline;
             el.style.outline = '3px solid #7c5cff';
             el.style.outlineOffset = '2px';
@@ -575,7 +641,8 @@ export class EspoService {
       },
       { sel: selector, timeout },
     );
-    if (!point) throw new CrmActionError(`Couldn't find "${selector}" on screen.`);
+    if (!point)
+      throw new CrmActionError(`Couldn't find "${selector}" on screen.`);
     await new Promise((r) => setTimeout(r, this.paceMs));
     return point;
   }

@@ -27,7 +27,11 @@ export const DEFAULT_LOG_DIR = join(__dirname, '..', '..', '..', 'logs');
             ),
           );
         }
-        sinks.push(config.get('LOG_FORMAT') === 'json' ? new ConsoleJsonSink() : new PrettyConsoleSink());
+        sinks.push(
+          config.get('LOG_FORMAT') === 'json'
+            ? new ConsoleJsonSink()
+            : new PrettyConsoleSink(),
+        );
         service.setSinks(sinks);
         return service;
       },

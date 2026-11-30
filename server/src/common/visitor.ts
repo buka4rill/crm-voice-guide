@@ -2,11 +2,28 @@ import type { Request } from 'express';
 
 /** Fly.io edge regions -> nearby city, for readable logs. */
 const FLY_REGIONS: Record<string, string> = {
-  ams: 'Amsterdam', arn: 'Stockholm', cdg: 'Paris', fra: 'Frankfurt', lhr: 'London',
-  waw: 'Warsaw', mad: 'Madrid', otp: 'Bucharest', iad: 'Ashburn (US East)', ewr: 'New Jersey',
-  ord: 'Chicago', dfw: 'Dallas', lax: 'Los Angeles', sjc: 'San Jose', sea: 'Seattle',
-  yyz: 'Toronto', gru: 'São Paulo', bom: 'Mumbai', sin: 'Singapore', nrt: 'Tokyo',
-  syd: 'Sydney', jnb: 'Johannesburg',
+  ams: 'Amsterdam',
+  arn: 'Stockholm',
+  cdg: 'Paris',
+  fra: 'Frankfurt',
+  lhr: 'London',
+  waw: 'Warsaw',
+  mad: 'Madrid',
+  otp: 'Bucharest',
+  iad: 'Ashburn (US East)',
+  ewr: 'New Jersey',
+  ord: 'Chicago',
+  dfw: 'Dallas',
+  lax: 'Los Angeles',
+  sjc: 'San Jose',
+  sea: 'Seattle',
+  yyz: 'Toronto',
+  gru: 'São Paulo',
+  bom: 'Mumbai',
+  sin: 'Singapore',
+  nrt: 'Tokyo',
+  syd: 'Sydney',
+  jnb: 'Johannesburg',
 };
 
 export interface VisitorInfo {
@@ -22,8 +39,13 @@ export interface VisitorInfo {
  */
 export function visitorInfo(req: Request): VisitorInfo {
   const code = String(req.headers['fly-region'] ?? '').toLowerCase();
-  const region = code ? `${code}${FLY_REGIONS[code] ? ` (${FLY_REGIONS[code]})` : ''}` : 'local';
-  return { region, browser: summarizeUserAgent(String(req.headers['user-agent'] ?? '')) };
+  const region = code
+    ? `${code}${FLY_REGIONS[code] ? ` (${FLY_REGIONS[code]})` : ''}`
+    : 'local';
+  return {
+    region,
+    browser: summarizeUserAgent(String(req.headers['user-agent'] ?? '')),
+  };
 }
 
 function summarizeUserAgent(ua: string): string {
@@ -32,7 +54,8 @@ function summarizeUserAgent(ua: string): string {
     (/OPR\/(\d+)/.exec(ua) && `Opera ${/OPR\/(\d+)/.exec(ua)![1]}`) ||
     (/Firefox\/(\d+)/.exec(ua) && `Firefox ${/Firefox\/(\d+)/.exec(ua)![1]}`) ||
     (/Chrome\/(\d+)/.exec(ua) && `Chrome ${/Chrome\/(\d+)/.exec(ua)![1]}`) ||
-    (/Version\/(\d+).*Safari/.exec(ua) && `Safari ${/Version\/(\d+)/.exec(ua)![1]}`) ||
+    (/Version\/(\d+).*Safari/.exec(ua) &&
+      `Safari ${/Version\/(\d+)/.exec(ua)![1]}`) ||
     'other browser';
   const os = /Android/.test(ua)
     ? 'Android'

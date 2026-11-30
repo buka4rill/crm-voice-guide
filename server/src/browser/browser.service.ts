@@ -39,7 +39,8 @@ export class BrowserService implements OnModuleDestroy {
   readonly maxLifetimeMs: number;
 
   constructor(private readonly config: ConfigService) {
-    this.maxLifetimeMs = Number(config.get('SESSION_MAX_MINUTES') ?? 15) * 60_000;
+    this.maxLifetimeMs =
+      Number(config.get('SESSION_MAX_MINUTES') ?? 15) * 60_000;
     const apiKey = config.get<string>('BROWSERBASE_API_KEY');
     if (apiKey) this.bb = new Browserbase({ apiKey });
     else
@@ -65,7 +66,8 @@ export class BrowserService implements OnModuleDestroy {
         // drops, so a crash or redeploy can't leave a browser running.
         keepAlive: false,
         // Keep the browser close to the server (Fly region) to cut latency.
-        region: (this.config.get<string>('BROWSERBASE_REGION') ?? 'us-west-2') as
+        region: (this.config.get<string>('BROWSERBASE_REGION') ??
+          'us-west-2') as
           'us-west-2' | 'us-east-1' | 'eu-central-1' | 'ap-southeast-1',
       });
       bbSessionId = bbSession.id;
@@ -138,7 +140,10 @@ export class BrowserService implements OnModuleDestroy {
   private async closeIdle() {
     const now = Date.now();
     for (const s of this.sessions.values()) {
-      if (now - s.lastUsed > IDLE_TIMEOUT_MS || now - s.createdAt > this.maxLifetimeMs) {
+      if (
+        now - s.lastUsed > IDLE_TIMEOUT_MS ||
+        now - s.createdAt > this.maxLifetimeMs
+      ) {
         await this.close(s.id);
       }
     }

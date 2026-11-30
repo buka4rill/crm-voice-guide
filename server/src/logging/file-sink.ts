@@ -1,4 +1,11 @@
-import { createWriteStream, mkdirSync, readdirSync, rmSync, statSync, WriteStream } from 'fs';
+import {
+  createWriteStream,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  WriteStream,
+} from 'fs';
 import { join } from 'path';
 import { LogEntry, LogSink } from './log-sink';
 
@@ -25,7 +32,11 @@ export class FileSink implements LogSink {
   write(entry: LogEntry): void {
     const day = entry.ts.slice(0, 10);
     let file: string;
-    if (entry.stream === 'conversation' && entry.sessionId && SESSION_ID.test(entry.sessionId)) {
+    if (
+      entry.stream === 'conversation' &&
+      entry.sessionId &&
+      SESSION_ID.test(entry.sessionId)
+    ) {
       file = join(this.dir, 'conversations', day, `${entry.sessionId}.jsonl`);
     } else {
       file = join(this.dir, 'server', `${day}.jsonl`);

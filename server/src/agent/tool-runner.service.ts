@@ -71,16 +71,27 @@ export class ToolRunnerService {
   ): Promise<ToolResult> {
     const started = Date.now();
     const result = await this.execute(page, name, args);
-    const screen = (result as { screen?: { view?: string; opportunity?: unknown } }).screen;
-    this.logs.conversation(sessionId, result.ok ? 'info' : 'warn', 'tool.call', {
-      tool: name,
-      args,
-      ok: result.ok,
-      ms: Date.now() - started,
-      ...(result.ok
-        ? { view: screen?.view, opportunity: screen?.opportunity, count: (result as { count?: number }).count }
-        : { error: result.error }),
-    });
+    const screen = (
+      result as { screen?: { view?: string; opportunity?: unknown } }
+    ).screen;
+    this.logs.conversation(
+      sessionId,
+      result.ok ? 'info' : 'warn',
+      'tool.call',
+      {
+        tool: name,
+        args,
+        ok: result.ok,
+        ms: Date.now() - started,
+        ...(result.ok
+          ? {
+              view: screen?.view,
+              opportunity: screen?.opportunity,
+              count: (result as { count?: number }).count,
+            }
+          : { error: result.error }),
+      },
+    );
     return result;
   }
 
@@ -104,11 +115,21 @@ export class ToolRunnerService {
           // ignoring punctuation, so "1235" matches "#1235" but "1253" doesn't.
           const broader = broaderQuery(query);
           if (/\d/.test(query) && broader && broader !== query) {
-            const candidates = await this.espo.searchOpportunities(page, broader);
-            const exact = candidates.filter((m) => normalize(m.name).includes(normalize(query)));
+            const candidates = await this.espo.searchOpportunities(
+              page,
+              broader,
+            );
+            const exact = candidates.filter((m) =>
+              normalize(m.name).includes(normalize(query)),
+            );
             result =
               exact.length > 0
-                ? { query, matches: exact, count: exact.length, exactMatch: true }
+                ? {
+                    query,
+                    matches: exact,
+                    count: exact.length,
+                    exactMatch: true,
+                  }
                 : {
                     query,
                     matches: candidates,

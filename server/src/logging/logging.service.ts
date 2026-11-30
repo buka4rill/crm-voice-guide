@@ -38,7 +38,8 @@ export class LoggingService implements OnModuleDestroy {
     source: 'server' | 'client' = 'server',
   ) {
     this.emit('conversation', level, event, source, { ...data, sessionId });
-    if (source === 'server') this.emit('server', level, event, source, { ...data, sessionId });
+    if (source === 'server')
+      this.emit('server', level, event, source, { ...data, sessionId });
   }
 
   private emit(
@@ -66,16 +67,21 @@ export class LoggingService implements OnModuleDestroy {
   }
 
   async onModuleDestroy() {
-    await Promise.all(this.sinks.map((s) => s.close?.().catch(() => undefined)));
+    await Promise.all(
+      this.sinks.map((s) => s.close?.().catch(() => undefined)),
+    );
   }
 }
 
 function sanitize(value: unknown, depth = 0): unknown {
   if (depth > 6) return '[depth limit]';
   if (typeof value === 'string') {
-    return value.length > MAX_STRING ? value.slice(0, MAX_STRING) + '…[truncated]' : value;
+    return value.length > MAX_STRING
+      ? value.slice(0, MAX_STRING) + '…[truncated]'
+      : value;
   }
-  if (Array.isArray(value)) return value.slice(0, 100).map((v) => sanitize(v, depth + 1));
+  if (Array.isArray(value))
+    return value.slice(0, 100).map((v) => sanitize(v, depth + 1));
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {

@@ -30,11 +30,20 @@ export class AppLogger extends ConsoleLogger {
     if (this.printToConsole) super.debug(message, context);
   }
 
-  private record(level: LogLevel, message: unknown, context?: string, stack?: string) {
+  private record(
+    level: LogLevel,
+    message: unknown,
+    context?: string,
+    stack?: string,
+  ) {
     this.logs.server(level, 'log', {
       context: context ?? this.context,
       message: message instanceof Error ? message.message : String(message),
-      ...(stack ? { stack } : message instanceof Error && message.stack ? { stack: message.stack } : {}),
+      ...(stack
+        ? { stack }
+        : message instanceof Error && message.stack
+          ? { stack: message.stack }
+          : {}),
     });
   }
 }

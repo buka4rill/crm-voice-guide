@@ -17,7 +17,10 @@ export const TOOL_DEFINITIONS = [
     parameters: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Part of the opportunity name, e.g. "Tablets".' },
+        query: {
+          type: 'string',
+          description: 'Part of the opportunity name, e.g. "Tablets".',
+        },
       },
       required: ['query'],
       additionalProperties: false,
@@ -31,7 +34,10 @@ export const TOOL_DEFINITIONS = [
     parameters: {
       type: 'object',
       properties: {
-        id: { type: 'string', description: 'The id value from search results, copied exactly.' },
+        id: {
+          type: 'string',
+          description: 'The id value from search results, copied exactly.',
+        },
       },
       required: ['id'],
       additionalProperties: false,
@@ -59,7 +65,8 @@ export const TOOL_DEFINITIONS = [
   {
     type: 'function',
     name: 'cancel_edit',
-    description: 'Discard unsaved changes on the open edit form (click Cancel).',
+    description:
+      'Discard unsaved changes on the open edit form (click Cancel).',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -86,7 +93,17 @@ export const TOOL_DEFINITIONS = [
       properties: {
         language: {
           type: 'string',
-          enum: ['English', 'German', 'French', 'Spanish', 'Italian', 'Portuguese', 'Dutch', 'Polish', 'Swedish'],
+          enum: [
+            'English',
+            'German',
+            'French',
+            'Spanish',
+            'Italian',
+            'Portuguese',
+            'Dutch',
+            'Polish',
+            'Swedish',
+          ],
         },
       },
       required: ['language'],
@@ -99,7 +116,10 @@ export type ToolName = (typeof TOOL_DEFINITIONS)[number]['name'];
 
 /** Tools handled in the browser; they never reach the server. */
 export const CLIENT_TOOL_NAMES = ['end_session', 'set_language'] as const;
-export type ServerToolName = Exclude<ToolName, (typeof CLIENT_TOOL_NAMES)[number]>;
+export type ServerToolName = Exclude<
+  ToolName,
+  (typeof CLIENT_TOOL_NAMES)[number]
+>;
 export const TOOL_NAMES = TOOL_DEFINITIONS.map((t) => t.name).filter(
   (n) => !(CLIENT_TOOL_NAMES as readonly string[]).includes(n),
 ) as ServerToolName[];

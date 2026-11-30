@@ -48,55 +48,87 @@ export class RealtimeController {
    */
   @Post('token')
   async token(@Body() body: { sessionId?: string }) {
-    const session = body?.sessionId ? this.browsers.find(body.sessionId) : undefined;
+    const session = body?.sessionId
+      ? this.browsers.find(body.sessionId)
+      : undefined;
     if (!session) throw new ForbiddenException('Start a session first.');
     if (session.tokensIssued >= MAX_TOKENS_PER_SESSION) {
-      this.logs.server('warn', 'realtime.token_limit', { sessionId: session.id });
-      throw new ForbiddenException('Too many voice connections for this session. Please start a new one.');
+      this.logs.server('warn', 'realtime.token_limit', {
+        sessionId: session.id,
+      });
+      throw new ForbiddenException(
+        'Too many voice connections for this session. Please start a new one.',
+      );
     }
     session.tokensIssued++;
 
     const apiKey = this.config.get<string>('OPENAI_API_KEY');
-    if (!apiKey) throw new InternalServerErrorException('OPENAI_API_KEY is not configured');
-    const model = this.config.get<string>('OPENAI_REALTIME_MODEL') ?? 'gpt-realtime';
+    if (!apiKey)
+      throw new InternalServerErrorException(
+        'OPENAI_API_KEY is not configured',
+      );
+    const model =
+      this.config.get<string>('OPENAI_REALTIME_MODEL') ?? 'gpt-realtime';
 
-    const res = await fetch('https://api.openai.com/v1/realtime/client_secrets', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        // Only needed to open the call, which happens within seconds.
-        expires_after: { anchor: 'created_at', seconds: 120 },
-        session: {
-          type: 'realtime',
-          model,
-          instructions: AGENT_INSTRUCTIONS,
-          tools: TOOL_DEFINITIONS,
-          tool_choice: 'auto',
-          audio: {
-            input: {
-              // Transcripts are only for display and logs (the model hears
-              // the audio itself), but reviewers see them on screen.
-              transcription: TRANSCRIPTION,
-              noise_reduction: { type: 'near_field' },
-              // Semantic VAD waits for the user to finish their thought, and
-              // still cancels the agent's speech as soon as they barge in.
-              turn_detection: { type: 'semantic_vad', eagerness: 'medium', interrupt_response: true, create_response: true },
-            },
-            output: { voice: this.config.get<string>('OPENAI_VOICE') ?? 'marin' },
-          },
+    const res = await fetch(
+      'https://api.openai.com/v1/realtime/client_secrets',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
         },
-      }),
-    });
+        body: JSON.stringify({
+          // Only needed to open the call, which happens within seconds.
+          expires_after: { anchor: 'created_at', seconds: 120 },
+          session: {
+            type: 'realtime',
+            model,
+            instructions: AGENT_INSTRUCTIONS,
+            tools: TOOL_DEFINITIONS,
+            tool_choice: 'auto',
+            audio: {
+              input: {
+                // Transcripts are only for display and logs (the model hears
+                // the audio itself), but reviewers see them on screen.
+                transcription: TRANSCRIPTION,
+                noise_reduction: { type: 'near_field' },
+                // Semantic VAD waits for the user to finish their thought, and
+                // still cancels the agent's speech as soon as they barge in.
+                turn_detection: {
+                  type: 'semantic_vad',
+                  eagerness: 'medium',
+                  interrupt_response: true,
+                  create_response: true,
+                },
+              },
+              output: {
+                voice: this.config.get<string>('OPENAI_VOICE') ?? 'marin',
+              },
+            },
+          },
+        }),
+      },
+    );
 
     if (!res.ok) {
       const body = await res.text();
-      this.logs.server('error', 'realtime.token_failed', { status: res.status, model, body });
+      this.logs.server('error', 'realtime.token_failed', {
+        status: res.status,
+        model,
+        body,
+      });
       throw new BadGatewayException(`OpenAI rejected the session: ${body}`);
     }
     const data = (await res.json()) as { value: string; expires_at: number };
     this.logs.server('info', 'realtime.token_issued', { model });
     // The browser re-sends the transcription settings with a language hint
     // when the agent switches language (session.update needs the full object).
-    return { clientSecret: data.value, expiresAt: data.expires_at, model, transcription: TRANSCRIPTION };
+    return {
+      clientSecret: data.value,
+      expiresAt: data.expires_at,
+      model,
+      transcription: TRANSCRIPTION,
+    };
   }
 }
