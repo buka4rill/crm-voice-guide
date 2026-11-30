@@ -14,7 +14,12 @@ interface Callbacks {
   onLogUpdate: (id: string, patch: Partial<LogEntry>) => void
   /** The agent hung up (end_session tool), after finishing its goodbye. */
   onEnded: () => void
+  /** The server no longer has this visitor's CRM browser (it restarted). */
+  onSessionLost: () => void
 }
+
+/** Server error when the visitor's browser session no longer exists. */
+const SESSION_GONE = /session not found or expired/i
 
 /** What the agent is doing during each tool, for spoken progress updates. */
 const PROGRESS_PHRASES: Record<string, string> = {
@@ -355,6 +360,15 @@ export class VoiceAgent {
           result = await api.runTool(this.sessionId, call.name, args)
         } catch (e) {
           result = { ok: false, error: (e as Error).message }
+        }
+        // The server restarted (e.g. a deploy) and this visitor's CRM browser
+        // is gone. Nothing the agent says can fix that, so end the session
+        // cleanly and tell the user how to start again.
+        if (!result.ok && SESSION_GONE.test(result.error ?? '')) {
+          this.log.warn('session.lost', { tool: call.name })
+          this.cb.onLogUpdate(logId, { result } as Partial<LogEntry>)
+          this.cb.onSessionLost()
+          return
         }
       }
       // Round-trip as the user experiences it (server also logs its own timing).

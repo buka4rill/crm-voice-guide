@@ -66,6 +66,10 @@ export default function App() {
         onLogUpdate: (id, patch) =>
           setLog((l) => l.map((e) => (e.id === id ? ({ ...e, ...patch } as LogEntry) : e))),
         onEnded: () => stop('agent_ended'),
+        onSessionLost: () => {
+          stop('session_lost')
+          setError('The demo was restarted, so this session ended. Click Start talking to begin again.')
+        },
       })
       agentRef.current = agent
       await agent.connect()
@@ -80,7 +84,7 @@ export default function App() {
     }
   }
 
-  function stop(reason: 'user_ended' | 'agent_ended' | 'error' | 'time_limit' = 'user_ended') {
+  function stop(reason: 'user_ended' | 'agent_ended' | 'error' | 'time_limit' | 'session_lost' = 'user_ended') {
     window.clearTimeout(limitTimerRef.current)
     agentRef.current?.close(reason)
     agentRef.current = null
