@@ -1,6 +1,7 @@
 # Fly.io config for the CRM voice guide.
 # Secrets (set with `flyctl secrets set`, never committed):
-#   OPENAI_API_KEY, BROWSERBASE_API_KEY, [BROWSERBASE_PROJECT_ID]
+#   OPENAI_API_KEY, BROWSERBASE_API_KEY, [BROWSERBASE_PROJECT_ID],
+#   LOGS_PASSWORD (log viewer), NTFY_TOPIC (phone push for visitor sessions)
 
 app = 'crm-voice-guide'
 # Close to Browserbase's us-west-2 browsers: every CRM action is several

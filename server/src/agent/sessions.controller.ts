@@ -16,6 +16,7 @@ import type { Request } from 'express';
 import { BrowserService } from '../browser/browser.service';
 import { clientIp, RateLimiter } from '../common/rate-limiter';
 import { visitorInfo } from '../common/visitor';
+import { NotifierService } from '../common/notifier.service';
 import { EspoService } from '../crm/espo.service';
 import { LoggingService } from '../logging/logging.service';
 import { LogLevel } from '../logging/log-sink';
@@ -41,6 +42,7 @@ export class SessionsController {
     private readonly espo: EspoService,
     private readonly tools: ToolRunnerService,
     private readonly logs: LoggingService,
+    private readonly notifier: NotifierService,
     config: ConfigService,
   ) {
     this.perIp = new RateLimiter(Number(config.get('SESSIONS_PER_IP_PER_10_MIN') ?? 6), 10 * 60_000);
@@ -92,6 +94,8 @@ export class SessionsController {
       liveView: !!session.liveViewUrl,
       ms: Date.now() - started,
     });
+    // Phone push for anyone who isn't the owner (e.g. a reviewer). Async.
+    if (!visitor.owner) this.notifier.visitorSessionStarted(session.id, visitor);
     return { sessionId: session.id, liveViewUrl: session.liveViewUrl };
   }
 

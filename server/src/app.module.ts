@@ -11,6 +11,7 @@ import { LoggingModule } from './logging/logging.module';
 import { HealthController } from './health.controller';
 import { LogsController } from './logs/logs.controller';
 import { LogsService } from './logs/logs.service';
+import { NotifierService } from './common/notifier.service';
 
 @Module({
   imports: [
@@ -23,6 +24,6 @@ import { LogsService } from './logs/logs.service';
     }),
   ],
   controllers: [SessionsController, RealtimeController, HealthController, LogsController],
-  providers: [BrowserService, EspoService, ToolRunnerService, LogsService],
+  providers: [BrowserService, EspoService, ToolRunnerService, LogsService, NotifierService],
 })
 export class AppModule {}
