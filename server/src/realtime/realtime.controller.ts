@@ -14,12 +14,16 @@ const MAX_TOKENS_PER_SESSION = 3;
 /** Speech-to-text for the on-screen transcript and logs. */
 const TRANSCRIPTION = {
   model: 'gpt-4o-transcribe',
-  // Vocabulary hint: deal names and stage names are what gets misheard most.
+  // Conversations start in English. Without a language, the model guesses per
+  // utterance and short phrases ("discard it") came out as Spanish/Polish.
+  // The browser switches this when the agent calls set_language.
+  language: 'en',
+  // Vocabulary hint only. (Listing other languages here primed it to hear them.)
   prompt:
     'A user talks to a voice assistant about sales opportunities in a CRM, e.g. "Bulk Order #519", ' +
-    '"Speaker Bulk Order #1235", "15 Tablets Purchase". Pipeline stages: Prospecting, Qualification, ' +
-    'Proposal, Negotiation, Closed Won, Closed Lost. The user may speak English, German, French, ' +
-    'Spanish, Italian, Portuguese, Dutch, Polish or Swedish.',
+    '"Speaker Bulk Order #1235", "15 Tablets Purchase", "Office Equipment Repairs". Pipeline stages: ' +
+    'Prospecting, Qualification, Proposal, Negotiation, Closed Won, Closed Lost. Common replies: ' +
+    '"yes, save it", "discard it", "show me the board".',
 };
 import { AGENT_INSTRUCTIONS } from '../agent/instructions';
 import { TOOL_DEFINITIONS } from '../agent/tools';
